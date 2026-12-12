@@ -16,9 +16,6 @@ import pandas as pd
 
 AXES = ["A1", "A2", "A3", "A4", "A5", "A6"]
 STAT_NAMES = ["mean", "min", "max", "median", "std", "energy"]
-DEFAULT_DATA_PATH = Path(
-    "/home/chivi/Projects/Skoltech/intelligent_data_analysis/final/data/KUKA_samples.csv"
-)
 
 
 def dataset_name(robot: str, series: int) -> str:
@@ -30,7 +27,7 @@ def dataset_name(robot: str, series: int) -> str:
     return f"{robot}_S{series}"
 
 
-def load_raw(path: str | Path = DEFAULT_DATA_PATH) -> pd.DataFrame:
+def load_raw(path: str | Path) -> pd.DataFrame:
     """Load the preprocessed CSV and add stable dataset identifiers."""
     df = pd.read_csv(path)
     expected = {"recording", "robot", "series", "mass_g", "sample", *AXES}

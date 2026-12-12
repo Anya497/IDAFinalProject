@@ -19,7 +19,7 @@ import pandas as pd
 import seaborn as sns
 
 from ida_payload.analysis import bootstrap_metric_ci, diebold_mariano, friedman_test, wilcoxon_pairwise
-from ida_payload.data import DEFAULT_DATA_PATH, load_raw
+from ida_payload.data import load_raw
 from ida_payload.features import build_feature_table, build_raw_windows
 from ida_payload.metrics import compute_metrics
 from ida_payload.models import (
@@ -205,7 +205,7 @@ def make_bart_interval_plot(details: dict, title: str, filename: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Extended paper_reproducing")
-    parser.add_argument("--data", type=Path, default=DEFAULT_DATA_PATH)
+    parser.add_argument("--data", type=Path, required=True, help="Path to KUKA_samples.csv")
     parser.add_argument("--features", type=Path, default=Path("report/features.csv"))
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()

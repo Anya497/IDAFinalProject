@@ -1,6 +1,6 @@
 # EDA Report — KUKA payload estimation
 
-Data source: `/home/chivi/Projects/Skoltech/intelligent_data_analysis/final/data/KUKA_samples.csv`
+Data source: `KUKA_samples.csv`
 
 Dataset mapping (paper notation): R1 series 1-4 -> D1-D4, R2 series 5-8 -> D5-D8.
 

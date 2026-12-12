@@ -24,7 +24,7 @@ import seaborn as sns
 from scipy import stats
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 
-from ida_payload.data import AXES, DEFAULT_DATA_PATH, load_raw
+from ida_payload.data import AXES, load_raw
 from ida_payload.features import build_feature_table, feature_columns
 from ida_payload.viz import df_to_md, save_fig
 
@@ -416,7 +416,7 @@ def section_feature_analysis(feat_df: pd.DataFrame) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run EDA for KUKA payload dataset.")
-    parser.add_argument("--data", type=Path, default=DEFAULT_DATA_PATH, help="Path to KUKA_samples.csv")
+    parser.add_argument("--data", type=Path, required=True, help="Path to KUKA_samples.csv")
     args = parser.parse_args()
 
     PLOTS_DIR.mkdir(parents=True, exist_ok=True)

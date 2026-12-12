@@ -38,8 +38,8 @@ uv sync
 ## Run
 
 ```bash
-uv run python scripts/run_eda.py
-uv run python scripts/run_paper_reproducing_extended.py
+uv run python scripts/run_eda.py --data /path/to/KUKA_samples.csv
+uv run python scripts/run_paper_reproducing_extended.py --data /path/to/KUKA_samples.csv
 ```
 
-Default data path is set in `src/ida_payload/data.py` (`DEFAULT_DATA_PATH`).
+Pass the path to the preprocessed `KUKA_samples.csv` via `--data`.
