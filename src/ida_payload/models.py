@@ -55,8 +55,8 @@ def make_mlp(random_state: int = 42) -> MLPRegressor:
     )
 
 
-def make_svr(C: float = 100.0) -> SVR:
-    return SVR(kernel="rbf", C=C, gamma="scale", epsilon=0.1)
+def make_svr(C: float = 100.0, gamma="scale", epsilon: float = 0.1) -> SVR:
+    return SVR(kernel="rbf", C=C, gamma=gamma, epsilon=epsilon)
 
 
 def make_rf(random_state: int = 42) -> RandomForestRegressor:
@@ -218,3 +218,206 @@ def train_lstm(
         pred_s = model(Xte_t.to(device)).cpu().numpy().ravel()
     pred = pred_s * y_std + y_mean
     return y_test, pred
+
+from sklearn.model_selection import GroupKFold
+
+
+def _groups_for_datasets(feat_df: pd.DataFrame, train_ds: list[str]) -> np.ndarray:
+    train = feat_df[feat_df["dataset"].isin(train_ds)].copy()
+    # group by dataset id (D1..D8)
+    return train["dataset"].to_numpy()
+
+
+def tune_svr_groupkfold(
+    feat_df: pd.DataFrame,
+    train_ds: list[str],
+    C_grid: list[float] | None = None,
+    random_state: int = 42,
+) -> dict:
+    """Tune SVR hyperparameters with GridSearchCV + GroupKFold by dataset."""
+    from sklearn.model_selection import GridSearchCV
+
+    param_grid = {
+        "C": [100, 500, 1000, 5000] if C_grid is None else C_grid,
+        "epsilon": [0.001, 0.005, 0.01],
+        "gamma": ["scale", 0.01, 0.001],
+        "kernel": ["rbf"],
+    }
+    train = feat_df[feat_df["dataset"].isin(train_ds)].copy()
+    feat_cols = feature_columns()
+    X = train[feat_cols].to_numpy(dtype=float)
+    y = train["mass_g"].to_numpy(dtype=float)
+    groups = train["dataset"].to_numpy()
+    n_splits = min(3, len(np.unique(groups)))
+    gkf = GroupKFold(n_splits=n_splits)
+
+    # scale on full train for CV search; each fold is evaluated by GroupKFold.
+    # To avoid leakage, we use a pipeline-like manual approach via GridSearchCV on pre-scaled data
+    # is acceptable here? No - scaling should be inside folds. Use Pipeline.
+    from sklearn.pipeline import Pipeline
+
+    pipe = Pipeline([
+        ("scaler", StandardScaler()),
+        ("model", SVR()),
+    ])
+    grid = {f"model__{k}": v for k, v in param_grid.items()}
+    cv_splits = list(gkf.split(X, y, groups=groups))
+    search = GridSearchCV(
+        pipe,
+        grid,
+        cv=cv_splits,
+        scoring="neg_mean_absolute_error",
+        n_jobs=-1,
+        refit=False,
+    )
+    search.fit(X, y)
+    best_params = {k.replace("model__", ""): v for k, v in search.best_params_.items()}
+    best = {
+        "params": best_params,
+        "C": best_params["C"],
+        "epsilon": best_params["epsilon"],
+        "gamma": best_params["gamma"],
+        "mae": float(-search.best_score_),
+    }
+    print(f"    SVR best CV MAE={best['mae']:.3f} params={best_params}")
+    return best
+
+
+def tune_lightgbm_groupkfold(
+    feat_df: pd.DataFrame,
+    train_ds: list[str],
+    random_state: int = 42,
+) -> dict:
+    """Tune LightGBM with GroupKFold grouped by dataset on train only."""
+    from lightgbm import LGBMRegressor
+
+    train = feat_df[feat_df["dataset"].isin(train_ds)].copy()
+    feat_cols = feature_columns()
+    X = train[feat_cols].to_numpy(dtype=float)
+    y = train["mass_g"].to_numpy(dtype=float)
+    groups = train["dataset"].to_numpy()
+    n_splits = min(3, len(np.unique(groups)))
+    gkf = GroupKFold(n_splits=n_splits)
+
+    grid = []
+    for num_leaves in [7, 15, 31]:
+        for learning_rate in [0.03, 0.05, 0.1]:
+            for n_estimators in [100, 300, 500]:
+                for min_child_samples in [5, 10, 20]:
+                    for reg_alpha in [0.0, 0.1, 1.0]:
+                        for reg_lambda in [0.0, 0.1, 1.0]:
+                            grid.append(
+                                dict(
+                                    num_leaves=num_leaves,
+                                    learning_rate=learning_rate,
+                                    n_estimators=n_estimators,
+                                    min_child_samples=min_child_samples,
+                                    reg_alpha=reg_alpha,
+                                    reg_lambda=reg_lambda,
+                                )
+                            )
+
+    best = {"params": None, "mae": float("inf")}
+    # Evaluate grid; LightGBM is fast on 480 rows.
+    for i, params in enumerate(grid):
+        maes = []
+        for tr_idx, va_idx in gkf.split(X, y, groups=groups):
+            Xtr, Xva = X[tr_idx], X[va_idx]
+            ytr, yva = y[tr_idx], y[va_idx]
+            Xtr_s, ytr_s, Xva_s, _xsc, ysc = scale_xy(Xtr, ytr, Xva)
+            model = LGBMRegressor(
+                random_state=random_state,
+                verbosity=-1,
+                n_jobs=1,
+                subsample=1.0,
+                colsample_bytree=1.0,
+                **params,
+            )
+            model.fit(Xtr_s, ytr_s)
+            pred = inverse_y(model.predict(Xva_s), ysc)
+            maes.append(float(mean_absolute_error(yva, pred)))
+        mean_mae = float(np.mean(maes))
+        if mean_mae < best["mae"]:
+            best = {"params": params, "mae": mean_mae}
+        if (i + 1) % 200 == 0:
+            print(f"    LGBM grid {i+1}/{len(grid)} best_so_far={best['mae']:.3f}")
+    print(f"    LGBM best CV MAE={best['mae']:.3f} params={best['params']}")
+    return best
+
+
+def make_lgbm(params: dict, random_state: int = 42):
+    from lightgbm import LGBMRegressor
+
+    return LGBMRegressor(
+        random_state=random_state,
+        verbosity=-1,
+        n_jobs=1,
+        subsample=1.0,
+        colsample_bytree=1.0,
+        **params,
+    )
+
+
+def train_bart(
+    feat_df: pd.DataFrame,
+    train_ds: list[str],
+    test_ds: list[str],
+    m: int = 50,
+    draws: int = 500,
+    tune: int = 500,
+    chains: int = 2,
+    random_state: int = 42,
+):
+    """Train BART (pymc-bart) and return point predictions + 95% credible interval.
+
+    Point prediction: posterior mean of mu.
+    Interval: 2.5%/97.5% quantiles of mu posterior (95% credible interval).
+    """
+    import pymc as pm
+    import pymc_bart as pmb
+
+    _train, test, X_train, y_train, X_test, y_test = split_by_datasets(feat_df, train_ds, test_ds)
+    Xtr, ytr, Xte, _xsc, ysc = scale_xy(X_train, y_train, X_test)
+
+    Xtr = Xtr.astype("float64")
+    Xte = Xte.astype("float64")
+    ytr = ytr.astype("float64")
+
+    with pm.Model() as model:
+        X_mut = pm.Data("X", Xtr)
+        mu = pmb.BART("mu", X=X_mut, Y=ytr, m=m)
+        sigma = pm.HalfNormal("sigma", 1.0)
+        pm.Normal("y_obs", mu=mu, sigma=sigma, observed=ytr)
+        idata = pm.sample(
+            draws=draws,
+            tune=tune,
+            chains=chains,
+            random_seed=random_state,
+            progressbar=False,
+            cores=1,
+        )
+        pm.set_data({"X": Xte})
+        ppc = pm.sample_posterior_predictive(
+            idata,
+            var_names=["mu"],
+            sample_vars=["mu"],
+            random_seed=random_state,
+            progressbar=False,
+            predictions=True,
+            extend_inferencedata=False,
+        )
+
+    pred_group = ppc.predictions if hasattr(ppc, "predictions") else ppc.posterior_predictive
+    mu_samples = pred_group["mu"].stack(sample=("chain", "draw")).values
+    # expected (n_test, n_samples)
+    if mu_samples.ndim == 2 and mu_samples.shape[0] != len(Xte) and mu_samples.shape[1] == len(Xte):
+        mu_samples = mu_samples.T
+    mu_samples = np.asarray(mu_samples, dtype=float)
+    mu_mean_scaled = mu_samples.mean(axis=1)
+    lo_scaled = np.quantile(mu_samples, 0.025, axis=1)
+    hi_scaled = np.quantile(mu_samples, 0.975, axis=1)
+
+    pred = inverse_y(mu_mean_scaled, ysc)
+    lo = inverse_y(lo_scaled, ysc)
+    hi = inverse_y(hi_scaled, ysc)
+    return y_test, pred, lo, hi, test

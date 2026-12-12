@@ -1,7 +1,7 @@
 # IDAFinalProject
 
 Predicting the weight of an object carried by an industrial robot using measurements from its six motors.
-Reproduction of paper_reproducing from: Bátrla et al., "Sensorless Payload Estimation in an Industrial Robot Using Internal Motor-Current Signals" (2026).
+Reproduction of experiments from: Bátrla et al., "Sensorless Payload Estimation in an Industrial Robot Using Internal Motor-Current Signals" (2026).
 
 ## Project structure
 
@@ -9,17 +9,24 @@ Reproduction of paper_reproducing from: Bátrla et al., "Sensorless Payload Esti
 src/ida_payload/
   data.py        # CSV loading, dataset (D1-D8) mapping
   features.py    # A2-peak cycle segmentation, 36-feature extraction, raw windows
-  metrics.py     # MAE/RMSE/MSE and tolerance accuracies
-  models.py      # MLP/SVR/RF/LSTM models and train/eval helpers
+  metrics.py     # MAE/RMSE/MSE/R2 and tolerance accuracies
+  models.py      # MLP/SVR/RF/LSTM/LightGBM/BART helpers
+  analysis.py    # bootstrap, Friedman/Wilcoxon/DM statistical tests
   viz.py         # plotting and markdown table helpers
 scripts/
-  run_eda.py         # EDA + feature extraction
-  run_paper_reproducing.py # baselines/cross-robot paper_reproducing
+  run_eda.py                        # EDA + feature extraction
+  run_paper_reproducing.py          # baseline/cross-robot paper_reproducing
+  run_paper_reproducing_extended.py # extended: tuned SVR, LightGBM, BART, stats
 report/
   eda_report.md
+  final_report.md
   features.csv
-  baseline_results.csv
-  plots/             # figures and permutation-importance CSV
+  all_models_results.csv
+  bootstrap_ci_mixed_source.csv
+  wilcoxon_holm_mixed_source.csv
+  diebold_mariano_mixed_source.csv
+  statistical_tests.json
+  plots/                            # figures used by reports
 ```
 
 ## Setup
@@ -32,7 +39,7 @@ uv sync
 
 ```bash
 uv run python scripts/run_eda.py
-uv run python scripts/run_paper_reproducing.py
+uv run python scripts/run_paper_reproducing_extended.py
 ```
 
 Default data path is set in `src/ida_payload/data.py` (`DEFAULT_DATA_PATH`).

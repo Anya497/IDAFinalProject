@@ -1,0 +1,18 @@
+{
+  "friedman": {
+    "statistic": 434.9785714285713,
+    "p_value": 8.533275460054062e-92,
+    "models": [
+      "MLP_512_512",
+      "SVR_RBF_tuned",
+      "RandomForest",
+      "LSTM_raw",
+      "LightGBM",
+      "BART"
+    ]
+  },
+  "n_test_mixed": 160,
+  "bootstrap_iterations": 1000,
+  "bart_coverage_mixed_source_pct": 50.0,
+  "bart_coverage_direct_cross_robot_r1_to_r2_pct": 10.9375
+}

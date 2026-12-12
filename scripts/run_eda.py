@@ -364,8 +364,16 @@ def section_feature_analysis(feat_df: pd.DataFrame) -> str:
         r2 = feat_df.loc[feat_df["robot"] == "R2", col].to_numpy(dtype=float)
         pooled = np.sqrt((np.var(r1, ddof=0) + np.var(r2, ddof=0)) / 2)
         smd = float((np.mean(r1) - np.mean(r2)) / (pooled + 1e-12))
+        ks_stat, ks_p = stats.ks_2samp(r1, r2, alternative="two-sided", method="auto")
         shift_rows.append(
-            {"feature": col, "r1_mean": np.mean(r1), "r2_mean": np.mean(r2), "smd_r1_minus_r2": smd}
+            {
+                "feature": col,
+                "r1_mean": float(np.mean(r1)),
+                "r2_mean": float(np.mean(r2)),
+                "smd_r1_minus_r2": smd,
+                "ks_statistic": float(ks_stat),
+                "ks_p_value": float(ks_p),
+            }
         )
     shift_df = pd.DataFrame(shift_rows).sort_values(
         "smd_r1_minus_r2", key=lambda s: s.abs(), ascending=False
@@ -376,6 +384,33 @@ def section_feature_analysis(feat_df: pd.DataFrame) -> str:
         df_to_md(shift_df.head(15)),
         "",
     ]
+
+    # Kolmogorov-Smirnov test (R1 vs R2) for each feature
+    ks_df = pd.DataFrame(shift_rows).sort_values(["ks_p_value", "ks_statistic"], ascending=[True, False])
+    n_sig_005 = int((ks_df["ks_p_value"] < 0.05).sum())
+    n_sig_001 = int((ks_df["ks_p_value"] < 0.001).sum())
+    lines += [
+        "### Kolmogorov-Smirnov test (R1 vs R2, per feature)",
+        "Two-sample KS test compares empirical distributions of each feature between robots R1 and R2 (H0: same distribution).",
+        "",
+        f"- Features with p < 0.05: **{n_sig_005}** / {len(ks_df)}",
+        f"- Features with p < 0.001: **{n_sig_001}** / {len(ks_df)}",
+        "",
+        df_to_md(ks_df[["feature", "ks_statistic", "ks_p_value", "smd_r1_minus_r2"]].head(20)),
+        "",
+    ]
+
+    plt.figure(figsize=(12, 5))
+    ks_plot = ks_df.sort_values("ks_statistic", ascending=False).head(25)
+    colors = ["#c44e52" if p < 0.05 else "#55A868" for p in ks_plot["ks_p_value"]]
+    plt.barh(ks_plot["feature"][::-1], ks_plot["ks_statistic"][::-1], color=colors[::-1])
+    plt.xlabel("KS statistic (R1 vs R2)")
+    plt.title("Top 25 features by KS statistic (red: p < 0.05)")
+    lines.append(f"![KS test R1 vs R2]({{}})".format("plots/ks_r1_vs_r2.png"))
+    save_fig(PLOTS_DIR / 'ks_r1_vs_r2.png')
+    # fix the link we just appended wrongly
+    lines[-1] = "![KS test R1 vs R2](plots/ks_r1_vs_r2.png)"
+    lines.append("")
     return "\n".join(lines)
 
 

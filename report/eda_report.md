@@ -103,7 +103,7 @@ As requested, each recording (~5350 samples, 5 A2 motion cycles) is split into 5
 - Per cycle (used): **640** rows (16 masses × 5 cycles × 8 datasets = 640).
 Per-cycle extraction is used for modeling because it provides enough observations per dataset while preserving cycle-level variability.
 
-Saved feature table: `features.csv`
+Saved feature table: `report/features.csv`
 
 ## 4. Feature analysis (36 features)
 
@@ -189,23 +189,54 @@ Feature distributions are compared between robots (all series combined) to visua
 
 Largest distribution shifts (standardized mean difference, R1-R2):
 
-| feature | r1_mean | r2_mean | smd_r1_minus_r2 |
+| feature | r1_mean | r2_mean | smd_r1_minus_r2 | ks_statistic | ks_p_value |
+| --- | --- | --- | --- | --- | --- |
+| A6_std | 0.0793 | 0.02318 | 10.67 | 1 | 1.39e-191 |
+| A6_energy | 0.007179 | 0.0006058 | 9.209 | 1 | 1.39e-191 |
+| A4_max | -0.028 | 0.1034 | -7.161 | 1 | 1.39e-191 |
+| A4_mean | -0.03511 | 0.0926 | -6.902 | 1 | 1.39e-191 |
+| A4_median | -0.03537 | 0.09323 | -6.9 | 1 | 1.39e-191 |
+| A6_min | -0.09969 | -0.03236 | -6.621 | 1 | 1.39e-191 |
+| A4_min | -0.0409 | 0.07604 | -4.948 | 0.95 | 4.358e-160 |
+| A4_energy | 0.00184 | 0.008732 | -4.741 | 1 | 1.39e-191 |
+| A6_max | 0.1254 | 0.05669 | 4.282 | 1 | 1.39e-191 |
+| A2_max | 1.527 | 1.453 | 3.464 | 0.975 | 9.29e-174 |
+| A2_median | -0.6069 | -0.5383 | -1.414 | 0.5406 | 3.183e-43 |
+| A5_min | 0.04163 | -0.002152 | 1.297 | 0.5844 | 5.975e-51 |
+| A2_energy | 0.5634 | 0.4698 | 1.254 | 0.5156 | 3.783e-39 |
+| A6_median | -0.03621 | -0.01055 | -1.019 | 0.6813 | 4.945e-71 |
+| A3_median | -0.4251 | -0.4916 | 1.017 | 0.3875 | 8.167e-22 |
+
+### Kolmogorov-Smirnov test (R1 vs R2, per feature)
+Two-sample KS test compares empirical distributions of each feature between robots R1 and R2 (H0: same distribution).
+
+- Features with p < 0.05: **36** / 36
+- Features with p < 0.001: **34** / 36
+
+| feature | ks_statistic | ks_p_value | smd_r1_minus_r2 |
 | --- | --- | --- | --- |
-| A6_std | 0.0793 | 0.02318 | 10.67 |
-| A6_energy | 0.007179 | 0.0006058 | 9.209 |
-| A4_max | -0.028 | 0.1034 | -7.161 |
-| A4_mean | -0.03511 | 0.0926 | -6.902 |
-| A4_median | -0.03537 | 0.09323 | -6.9 |
-| A6_min | -0.09969 | -0.03236 | -6.621 |
-| A4_min | -0.0409 | 0.07604 | -4.948 |
-| A4_energy | 0.00184 | 0.008732 | -4.741 |
-| A6_max | 0.1254 | 0.05669 | 4.282 |
-| A2_max | 1.527 | 1.453 | 3.464 |
-| A2_median | -0.6069 | -0.5383 | -1.414 |
-| A5_min | 0.04163 | -0.002152 | 1.297 |
-| A2_energy | 0.5634 | 0.4698 | 1.254 |
-| A6_median | -0.03621 | -0.01055 | -1.019 |
-| A3_median | -0.4251 | -0.4916 | 1.017 |
+| A4_mean | 1 | 1.39e-191 | -6.902 |
+| A4_max | 1 | 1.39e-191 | -7.161 |
+| A4_median | 1 | 1.39e-191 | -6.9 |
+| A4_energy | 1 | 1.39e-191 | -4.741 |
+| A6_min | 1 | 1.39e-191 | -6.621 |
+| A6_max | 1 | 1.39e-191 | 4.282 |
+| A6_std | 1 | 1.39e-191 | 10.67 |
+| A6_energy | 1 | 1.39e-191 | 9.209 |
+| A2_max | 0.975 | 9.29e-174 | 3.464 |
+| A4_min | 0.95 | 4.358e-160 | -4.948 |
+| A4_std | 0.9375 | 5.628e-154 | -0.9969 |
+| A6_median | 0.6813 | 4.945e-71 | -1.019 |
+| A2_std | 0.6656 | 1.715e-67 | 0.723 |
+| A5_min | 0.5844 | 5.975e-51 | 1.297 |
+| A2_median | 0.5406 | 3.183e-43 | -1.414 |
+| A6_mean | 0.5406 | 3.183e-43 | -0.452 |
+| A2_energy | 0.5156 | 3.783e-39 | 1.254 |
+| A5_median | 0.4844 | 2.191e-34 | 1.004 |
+| A1_energy | 0.475 | 5.011e-33 | 0.7318 |
+| A1_std | 0.4281 | 1.073e-26 | 0.5755 |
+
+![KS test R1 vs R2](plots/ks_r1_vs_r2.png)
 
 ## Notes
 
