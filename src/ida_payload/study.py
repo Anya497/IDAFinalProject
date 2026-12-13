@@ -106,7 +106,7 @@ def feature_tables(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, np.nd
 def verify_cycle_table(
     cycles: pd.DataFrame, supplied: str | Path = "features_verified.csv"
 ) -> None:
-    """Ensure the source runner and presentation notebook use identical features."""
+    """Ensure regenerated cycle features match the supplied feature table."""
     reference = pd.read_csv(supplied)
     if cycles.shape != reference.shape or not cycles[IDS].equals(reference[IDS]):
         raise ValueError("Consolidated table has different rows or metadata")
@@ -115,7 +115,7 @@ def verify_cycle_table(
 
 
 def outer_splits(df: pd.DataFrame):
-    """Five dataset tests plus 16 held-out-mass tests, matching the notebook."""
+    """Five dataset tests plus 16 held-out-mass tests."""
     known = [("same_robot_R1", ["D1", "D2", "D3"], ["D4"]),
              ("same_robot_R2", ["D5", "D6", "D7"], ["D8"]),
              ("transfer_R1_to_R2", ["D1", "D2", "D3", "D4"], ["D5", "D6", "D7", "D8"]),
