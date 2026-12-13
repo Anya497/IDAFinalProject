@@ -6,6 +6,10 @@ Final project report · 13 December 2026
 
 We estimate payload mass in grams from the currents of six motors during a repeated A2 movement. The two questions are whether a model recognizes mass levels present in training and whether it interpolates to masses absent from training. The official raw archive contains 128 recordings (two physical robots × 16 nominal masses × four series), 685,400 current samples, and five movements per recording. Raw archive MD5: `efe9394bf2579f380832eed6d501c614`. The supplied consolidated table has 640 cycle rows, metadata, and 36 current features.
 
+### Preliminary data analysis
+
+The original trace contains five distinct current excursions followed by a long idle tail. Across all recordings, A2 mean current changes approximately monotonically with payload, while A5 energy also rises with mass. At the same mass, R1 and R2 form visibly offset current bands. There are no missing current values or repeated `(recording, cycle)` identifiers. We retain physical current spikes and exclude only the idle tail. **Interpretation:** mass is measurable, but robot-specific calibration and whole-recording validation are necessary. The notebook shows the raw trace, marked cycle boundaries, load–feature plots, correlation heatmap, robot distributions, and PCA scree plot.
+
 Each recording is segmented around five negative A2 current troughs. Every trace has exactly five detected troughs, spaced 908–910 samples apart. The selected complete window has 909 samples; idle current at the tail is excluded. No trace used a fallback. For each motor A1–A6 and each cycle we compute mean, minimum, maximum, median, population standard deviation, and energy $E_j=N^{-1}\sum_{t=1}^N I_{jt}^2$. The full-record comparison is supplementary because five cycles from one recording are correlated.
 
 ## Analysis design
@@ -14,24 +18,15 @@ Known-mass tests hold out D4 for R1, D8 for R2, both for the mixed test, or all 
 
 We report $\mathrm{MAE}=n^{-1}\sum_i|y_i-\hat y_i|$ and $\mathrm{RMSE}=\sqrt{n^{-1}\sum_i(y_i-\hat y_i)^2}$ in grams, with $R^2=1-\sum_i(y_i-\hat y_i)^2/\sum_i(y_i-\bar y)^2$. MAE is central because errors of tens or hundreds of grams matter even when the target range makes $R^2$ look high. For a final recording estimate we average its five cycle predictions, then calculate error across recordings.
 
-### What each method does (from simple to complex)
+### Models: what they calculate and why they are here
 
-| Method | Core operation and reason for inclusion |
-| --- | --- |
-| OLS | $\hat y=\beta_0+x^T\beta$; minimizes squared residuals. A linear reference, sensitive to correlated predictors. |
-| Median regression | Minimizes $\sum_i|y_i-\hat y_i|$ (conditional median); checks robustness to large errors. |
-| Ridge | OLS plus $\lambda\|\beta\|_2^2$; shrinks unstable coefficients when current features correlate. |
-| Polynomial Ridge | Ridge on degree-two products $x_jx_k$; tests simple nonlinear interactions. |
-| PCA | Eigenvectors of the training covariance matrix maximize projected variance. Used to diagnose redundancy, not fitted on test rows. |
-| PLS | Constructs components with high covariance between currents and mass; supervised alternative to PCA. |
-| Linear SVR | Fits a linear function with $\epsilon$-insensitive loss and regularization; tests smooth mass interpolation. |
-| RBF SVR | SVR with $K(x,z)=e^{-\gamma\|x-z\|^2}$; models nonlinear similarity after training-only scaling. |
-| GPR | Gaussian-process prior $f\sim\mathcal{GP}(0,K)$; predicts a mean and conditional variance. |
-| Random Forest | Averages bootstrap-trained regression trees with random feature choices; reduces variance but does not extrapolate naturally. |
-| LightGBM | Adds small trees sequentially to reduce residual loss; train-only group CV selects tree settings. |
-| BART | $y=\sum_{m=1}^{50}T_m(x)+\epsilon$ with a posterior over trees and noise; intervals include new-observation noise. |
-| MLP | Two 512-unit hidden layers compose learned nonlinear transformations; trained on the same 36 features. |
-| LSTM | Recurrent gates update a hidden state from the ordered current signal; two 64-unit layers use 512 points spanning each 909-sample motion. |
+**Linear reference.** OLS estimates $\hat y=\beta_0+x^T\beta$ by minimizing squared residuals. It answers whether a straight-line relation is already enough, but correlated current features can make its coefficients unstable. Median regression minimizes absolute residuals, so a few large errors have less influence. Ridge adds $\lambda\|\beta\|_2^2$ to the OLS objective to shrink unstable coefficients; polynomial Ridge first adds degree-two interactions $x_jx_k$ and then regularizes them. These are progressively more flexible versions of a transparent baseline.
+
+**Dimension and smooth relations.** PCA finds orthogonal directions with high input variance without looking at mass; it is a diagnostic rather than a prediction model. PLS instead constructs directions with high current–mass covariance. Linear SVR fits a regularized linear relation while ignoring errors inside an $\epsilon$ tube, which lets its prediction vary smoothly between measured mass levels. RBF SVR replaces a straight line with kernel similarity $K(x,z)=\exp(-\gamma\|x-z\|^2)$ after scaling. GPR puts a Gaussian-process prior $f\sim\mathcal{GP}(0,K)$ over smooth functions and returns both a predictive mean and conditional variance. These methods test whether a smooth relation generalizes beyond the 16 trained levels.
+
+**Tree ensembles.** A Random Forest averages many regression trees trained on bootstrap samples with random feature choices. Averaging reduces variance, but a leaf prediction stays in learned target regions. LightGBM instead adds trees sequentially, $F_{t+1}(x)=F_t(x)+\eta h_t(x)$, to reduce residual loss. BART represents $y=\sum_{m=1}^{50}T_m(x)+\epsilon$ with a posterior over tree functions and noise; its intervals include new-observation noise. The three tree approaches test different ways of learning nonlinear interactions.
+
+**Neural models.** The MLP applies two learned 512-unit transformations to the 36 cycle statistics. The LSTM uses the ordered six-current signal itself: gates update a hidden state, including $c_t=f_t\odot c_{t-1}+i_t\odot\tilde c_t$. Its two 64-unit layers read 512 points spanning each 909-sample movement. These models test whether additional learned nonlinear structure or time order helps beyond engineered statistics.
 
 All feature scales and LSTM target normalization are fitted within each training split. LSTM uses 60 epochs and Apple MPS; BART uses two chains of 500 tuning and 500 posterior draws each. Models with fixed training settings were not retuned on outer test errors.
 
