@@ -37,9 +37,9 @@ We report $\mathrm{MAE}=n^{-1}\sum_i|y_i-\hat y_i|$ and $\mathrm{RMSE}=\sqrt{n^{
 
 ### Models: what they calculate and why they are here
 
-**Linear reference.** OLS estimates $\hat y=\beta_0+x^T\beta$ by minimizing squared residuals. It answers whether a straight-line relation is already enough, but correlated current features can make its coefficients unstable. Median regression minimizes absolute residuals, so a few large errors have less influence. Ridge adds $\lambda\|\beta\|_2^2$ to the OLS objective to shrink unstable coefficients; polynomial Ridge first adds degree-two interactions $x_jx_k$ and then regularizes them. These are progressively more flexible versions of a transparent baseline.
+**Linear reference.** OLS estimates $\hat y=\beta_0+x^T\beta$ by minimizing squared residuals. It answers whether a straight-line relation is already enough, but correlated current features can make its coefficients unstable. Ridge adds $\lambda\|\beta\|_2^2$ to the OLS objective to shrink unstable coefficients.
 
-**Dimension and smooth relations.** PCA finds orthogonal directions with high input variance without looking at mass; it is a diagnostic rather than a prediction model. PLS instead constructs directions with high current–mass covariance. Linear SVR fits a regularized linear relation while ignoring errors inside an $\epsilon$ tube, which lets its prediction vary smoothly between measured mass levels. RBF SVR replaces a straight line with kernel similarity $K(x,z)=\exp(-\gamma\|x-z\|^2)$ after scaling. GPR puts a Gaussian-process prior $f\sim\mathcal{GP}(0,K)$ over smooth functions and returns both a predictive mean and conditional variance. These methods test whether a smooth relation generalizes beyond the 16 trained levels.
+**Dimension and smooth relations.** PCA finds orthogonal directions with high input variance without looking at mass; it is a diagnostic rather than a prediction model. Linear SVR fits a regularized linear relation while ignoring errors inside an $\epsilon$ tube, which lets its prediction vary smoothly between measured mass levels. RBF SVR replaces a straight line with kernel similarity $K(x,z)=\exp(-\gamma\|x-z\|^2)$ after scaling. GPR puts a Gaussian-process prior $f\sim\mathcal{GP}(0,K)$ over smooth functions and returns both a predictive mean and conditional variance. These methods test whether a smooth relation generalizes beyond the 16 trained levels.
 
 **Tree ensembles.** A Random Forest averages many regression trees trained on bootstrap samples with random feature choices. Averaging reduces variance, but a leaf prediction stays in learned target regions. LightGBM instead adds trees sequentially, $F_{t+1}(x)=F_t(x)+\eta h_t(x)$, to reduce residual loss. BART represents $y=\sum_{m=1}^{50}T_m(x)+\epsilon$ with a posterior over tree functions and noise; its intervals include new-observation noise. The three tree approaches test different ways of learning nonlinear interactions.
 
@@ -56,10 +56,7 @@ After standardizing only the mixed-source training subset, the first four PCA co
 | Model | R1 D4 | R2 D8 | Mixed D4+D8 | R1→R2 | R2→R1 |
 | --- | --- | --- | --- | --- | --- |
 | OLS | 5.12 | 5.00 | 7.48 | 528.40 | 1886.51 |
-| Median | 5.38 | 4.48 | 6.91 | 194.83 | 465.63 |
 | Ridge | 5.77 | 5.71 | 7.90 | 381.70 | 1580.90 |
-| PolynomialRidge | 14.18 | 8.76 | 9.47 | 1005.43 | 2631.77 |
-| PLS | 8.72 | 16.27 | 13.29 | 94.52 | 469.81 |
 | LinearSVR | 5.68 | 4.88 | 6.61 | 506.68 | 1423.08 |
 | RBFSVR | 5.20 | 5.72 | 5.09 | 579.09 | 578.50 |
 | GPR | 9.64 | 13.65 | 6.10 | 579.94 | 578.50 |
@@ -76,10 +73,7 @@ Table 1. Our cycle MAE in grams on article-style dataset splits and the reverse 
 | Model | R1 | R2 | Mixed | Mass + series |
 | --- | --- | --- | --- | --- |
 | OLS | 17.56 | 16.92 | 12.68 | 16.44 |
-| Median | 13.01 | 9.77 | 12.07 | 14.68 |
 | Ridge | 17.71 | 12.16 | 12.78 | 14.84 |
-| PolynomialRidge | 34.77 | 30.02 | 19.58 | 22.65 |
-| PLS | 17.41 | 32.20 | 19.04 | 22.08 |
 | LinearSVR | 19.77 | 13.47 | 11.70 | 14.72 |
 | RBFSVR | 26.00 | 72.85 | 15.40 | 19.35 |
 | GPR | 75.33 | 179.54 | 54.62 | 69.32 |
@@ -118,7 +112,7 @@ Table 3. Cycle MAE in grams. For known masses, A3 and A5 alone are close to all 
 
 ## Uncertainty and statistical comparison
 
-Cycle errors within a recording are correlated. The mixed test has 160 cycles but only 32 independent recordings (16 per robot). We align predictions by recording ID and compare the errors after averaging five cycle estimates. A robot-stratified cluster bootstrap resamples entire recordings: Random Forest recording MAE is 2.98 g, 95% interval [1.17, 5.75] g. A Friedman rank test across 13 models gives $p=5.25e-31$. Pairwise Wilcoxon signed-rank tests use the same 32 recording errors; Holm adjustment controls the family of 78 comparisons. Random Forest versus RBF SVR gives adjusted $p=1.000$, so this pair is not separated by this sample. These calculations are about recordings on these two robots; they cannot measure variation across a wider robot population.
+Cycle errors within a recording are correlated. The mixed test has 160 cycles but only 32 independent recordings (16 per robot). We align predictions by recording ID and compare the errors after averaging five cycle estimates. A robot-stratified cluster bootstrap resamples entire recordings: Random Forest recording MAE is 2.98 g, 95% interval [1.17, 5.75] g. A Friedman rank test across 10 models gives $p=1.79e-27$. Pairwise Wilcoxon signed-rank tests use the same 32 recording errors; Holm adjustment controls the family of 45 comparisons. Random Forest versus RBF SVR gives adjusted $p=0.772$, so this pair is not separated by this sample. These calculations are about recordings on these two robots; they cannot measure variation across a wider robot population.
 
 BART 95% posterior predictive intervals cover 91.9% of known-mass mixed test cycles, with mean width 357.7 g. They include observation noise rather than only uncertainty in latent mean. Optimized GPR mixed known-mass interval coverage is 87.5%; neither interval family should be assumed calibrated in other conditions.
 
