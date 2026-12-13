@@ -1,5 +1,6 @@
 """Build an editable defense presentation from verified results."""
 from pathlib import Path
+import json
 import pandas as pd
 import numpy as np
 import matplotlib
@@ -15,6 +16,8 @@ ROOT=Path('report'); OUT=ROOT/'verified'; PLOT=ROOT/'plots'
 cycle=pd.read_csv(OUT/'cycle_metrics.csv'); rec=pd.read_csv(OUT/'recording_metrics.csv')
 range_df=pd.read_csv(OUT/'range_metrics.csv'); gpr=pd.read_csv(OUT/'gpr_optimized_metrics.csv')
 rf_ci=pd.read_csv(OUT/'cluster_bootstrap.csv').set_index('model').loc['RandomForest']
+stats=json.loads((OUT/'statistics.json').read_text())
+axis=pd.read_csv(OUT/'axis_metrics.csv')
 DARK=RGBColor(17,39,55); BLUE=RGBColor(35,104,144); ORANGE=RGBColor(207,106,56); MUTED=RGBColor(89,107,117); LIGHT=RGBColor(244,247,248)
 prs=Presentation(); prs.slide_width=Inches(13.333);prs.slide_height=Inches(7.5)
 blank=prs.slide_layouts[6]
@@ -85,9 +88,9 @@ image_fit(s,PLOT/'cycles_D1_437.png',.65,1.35,12,4.3)
 txt(s,'All 128 traces: five A2 troughs each, spaced 908–910 samples. Each selected window has 909 samples; the idle tail is excluded.',.8,5.72,11.7,.95,18)
 
 s=slide('Known-mass results remain precise','Published MLP: Bátrla et al. Table 5. Our results: report/verified/cycle_metrics.csv')
-rows=[['Published MLP','5.37','Source paper'],['Our MLP','6.89','Complete motion windows'],['Our RBF SVR','5.09','Consistent target scaling'],['Our Random Forest','3.46','Same held-out cycles']]
+rows=[['Published MLP','5.37','Source paper']]
+rows += [[m, f'{cycle[(cycle.scenario=="mixed_source")&(cycle.model==m)].MAE_g.iloc[0]:.2f}', 'Same held-out cycles'] for m in ['MLP','RBFSVR','RandomForest','LightGBM','BART','LSTM']]
 table(s,['Mixed-source model','Cycle MAE (g)','Basis'],rows,.85,1.55,[4.1,2.55,5.3],.66,17)
-txt(s,'The paper result is a reference point; different motion windows prevent an exact numerical comparison.',.9,6.1,11.5,.65,16,MUTED)
 
 # Transfer chart
 models=['RandomForest','MLP','RBFSVR'];sc=['mixed_source','transfer_R1_to_R2','transfer_R2_to_R1']
@@ -102,6 +105,21 @@ txt(s,'A second physical unit shifts current patterns. A high R² across a 2.2 k
 s=slide('Unknown masses reverse the model ranking','Source: report/verified/cycle_metrics.csv; four nominal-mass holdout folds')
 image_fit(s,OUT/'known_vs_unseen.png',.7,1.4,12,4.75)
 txt(s,'Random Forest: 3.46 g on known levels, 74.12 g on unseen levels. Optimized GPR and Linear SVR: about 11.7 g on unseen mixed masses.',.9,6.1,11.6,.65,18)
+
+s=slide('Added models on identical outer test splits','Source: report/verified/cycle_metrics.csv; unseen values average four folds')
+new=cycle[cycle.model.isin(['LightGBM','BART','LSTM'])]
+rows=[]
+for model in ['LightGBM','BART','LSTM']:
+ known=new[(new.model==model)&(new.scenario=='mixed_source')].MAE_g.iloc[0]
+ unseen=new[(new.model==model)&(new.scenario=='unseen_mixed')].MAE_g.mean()
+ rows.append([model,f'{known:.1f}',f'{unseen:.1f}'])
+table(s,['Model','Known mass MAE (g)','Unseen mass MAE (g)'],rows,.8,1.6,[3.5,4.0,4.4],.82,18)
+txt(s,'LightGBM uses train-only group tuning. BART fits 50 trees with posterior predictive intervals. LSTM trains for 60 epochs on complete motion windows.',.85,5.2,11.5,1.2,18)
+
+s=slide('Each motor carries different information','Source: report/verified/axis_metrics.csv and axis_tests.csv')
+image_fit(s,OUT/'axis_comparison.png',.7,1.3,12,4.7)
+rf=axis[(axis.model=='RandomForest')&(axis.scenario=='mixed_source')].set_index('axis_set').MAE_g
+txt(s,f'Known masses, Random Forest: A3 {rf["A3"]:.1f} g; A5 {rf["A5"]:.1f} g; all six {rf["All six"]:.1f} g. On unseen masses, the full signal set is more reliable.',.9,6.05,11.5,.75,17)
 
 s=slide('Range edges are the hardest unknown masses','Source: report/verified/range_metrics.csv; 560 interpolation and 80 extrapolation cycles')
 sel=range_df[(range_df.scope=='mixed')&(range_df.model.isin(['RandomForest','RBFSVR','LinearSVR','Median','GPR optimized']))]
@@ -123,6 +141,7 @@ txt(s,'160 cycle predictions come from 32 test recordings.',.85,1.55,11.6,.55,24
 txt(s,'We align models by recording ID and compare the mean of five predictions. Bootstrap resampling is stratified by robot; Wilcoxon tests use 32 paired recording errors and Holm correction.',.85,2.35,11.65,1.45,19)
 txt(s,'Random Forest recording MAE: 2.98 g',.85,4.35,8.9,.55,24,BLUE,True)
 txt(s,f'95% cluster bootstrap interval: {rf_ci.ci_low_g:.2f}–{rf_ci.ci_high_g:.2f} g. Its difference from RBF SVR is not significant after Holm correction.',.85,5.0,11.4,1.0,18)
+txt(s,f'Friedman test across {rec[rec.scenario=="mixed_source"].model.nunique()} models: p = {stats["friedman_p"]:.3g}.',.85,5.9,11.4,.4,16,MUTED)
 txt(s,'Only two robots were measured; statistical uncertainty across robot units is unknown.',.85,6.25,11.4,.55,16,ORANGE)
 
 s=slide('Defense conclusion: calibrate for the intended task','Sources: verified experiments in this project; Bátrla et al. (2026)')

@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 from scipy.signal import find_peaks
 
-from ida_payload.features import build_feature_table, split_into_cycles, extract_features
+from ida_payload.features import build_feature_table, build_raw_windows, split_into_cycles, extract_features
 from ida_payload.data import AXES
 
 EXPECTED_MD5 = 'efe9394bf2579f380832eed6d501c614'
@@ -58,6 +58,11 @@ def main():
         raise ValueError(f'Unexpected feature shape: {features.shape}')
     features['nominal_level'] = features.groupby('robot')['mass_g'].transform(lambda x: x.rank(method='dense').astype(int))
     features.to_csv(out / 'features_verified.csv', index=False)
+    raw_cycles, _, raw_meta = build_raw_windows(raw, window_len=909)
+    keys = ['dataset', 'robot', 'series', 'recording', 'mass_g', 'cycle']
+    if not raw_meta[keys].reset_index(drop=True).equals(features[keys].reset_index(drop=True)):
+        raise ValueError('Raw cycles and feature rows have different identifiers')
+    np.savez_compressed(out / 'raw_cycles.npz', X=raw_cycles.astype(np.float32))
     records = []
     full = []
     for (dataset, recording), rec in raw.groupby(['dataset', 'recording'], sort=True):

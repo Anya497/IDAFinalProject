@@ -122,15 +122,20 @@ def evaluate_feature_model(
 
 
 def train_lstm(
-    raw_df: pd.DataFrame,
-    train_ds: list[str],
-    test_ds: list[str],
+    raw_df: pd.DataFrame | None,
+    train_ds: list[str] | None,
+    test_ds: list[str] | None,
     n_cycles: int = 5,
     seq_len: int = 512,
     epochs: int = 60,
     batch_size: int = 32,
     lr: float = 1e-3,
     random_state: int = 42,
+    X_all: np.ndarray | None = None,
+    y_all: np.ndarray | None = None,
+    train_mask: np.ndarray | None = None,
+    test_mask: np.ndarray | None = None,
+    device_name: str = "cpu",
 ):
     """Train a small LSTM on raw windowed series."""
     import torch
@@ -138,9 +143,15 @@ def train_lstm(
     from torch.utils.data import DataLoader, TensorDataset
 
     torch.manual_seed(random_state)
+    torch.set_num_threads(1)
     np.random.seed(random_state)
 
-    X_all, y_all, meta = build_raw_windows(raw_df, n_cycles=n_cycles, window_len=None)
+    if X_all is None:
+        X_all, y_all, meta = build_raw_windows(raw_df, n_cycles=n_cycles, window_len=909)
+        train_mask = meta["dataset"].isin(train_ds).to_numpy()
+        test_mask = meta["dataset"].isin(test_ds).to_numpy()
+    if y_all is None or train_mask is None or test_mask is None:
+        raise ValueError("Raw windows, targets, and both masks are required")
     full_len = X_all.shape[1]
     if full_len >= seq_len:
         idx = np.linspace(0, full_len - 1, seq_len, dtype=int)
@@ -148,11 +159,6 @@ def train_lstm(
     else:
         pad = np.zeros((X_all.shape[0], seq_len - full_len, X_all.shape[2]), dtype=float)
         X_all = np.concatenate([X_all, pad], axis=1)
-
-    meta = meta.copy()
-    meta["row"] = np.arange(len(meta))
-    train_mask = meta["dataset"].isin(train_ds).to_numpy()
-    test_mask = meta["dataset"].isin(test_ds).to_numpy()
 
     X_train, y_train = X_all[train_mask], y_all[train_mask]
     X_test, y_test = X_all[test_mask], y_all[test_mask]
@@ -167,12 +173,14 @@ def train_lstm(
     Xte = (X_test - x_mean) / x_std
     ytr = (y_train - y_mean) / y_std
 
-    device = torch.device("cpu")
+    device = torch.device(device_name)
     Xtr_t = torch.tensor(Xtr, dtype=torch.float32)
     ytr_t = torch.tensor(ytr, dtype=torch.float32).unsqueeze(1)
     Xte_t = torch.tensor(Xte, dtype=torch.float32)
 
-    loader = DataLoader(TensorDataset(Xtr_t, ytr_t), batch_size=batch_size, shuffle=True)
+    generator = torch.Generator().manual_seed(random_state)
+    loader = DataLoader(TensorDataset(Xtr_t, ytr_t), batch_size=batch_size, shuffle=True,
+                        generator=generator)
 
     class LSTMRegressor(nn.Module):
         def __init__(self, n_features: int = 6, hidden: int = 64, num_layers: int = 2):
@@ -361,24 +369,28 @@ def make_lgbm(params: dict, random_state: int = 42):
 
 
 def train_bart(
-    feat_df: pd.DataFrame,
-    train_ds: list[str],
-    test_ds: list[str],
+    feat_df: pd.DataFrame | None,
+    train_ds: list[str] | None,
+    test_ds: list[str] | None,
     m: int = 50,
     draws: int = 500,
     tune: int = 500,
     chains: int = 2,
     random_state: int = 42,
+    arrays: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None = None,
 ):
-    """Train BART (pymc-bart) and return point predictions + 95% credible interval.
+    """Train BART and return posterior mean and 95% predictive interval.
 
-    Point prediction: posterior mean of mu.
-    Interval: 2.5%/97.5% quantiles of mu posterior (95% credible interval).
+    The predictive interval includes draws of observation noise at posterior sigma.
     """
     import pymc as pm
     import pymc_bart as pmb
 
-    _train, test, X_train, y_train, X_test, y_test = split_by_datasets(feat_df, train_ds, test_ds)
+    if arrays is None:
+        _train, test, X_train, y_train, X_test, y_test = split_by_datasets(feat_df, train_ds, test_ds)
+    else:
+        X_train, y_train, X_test, y_test = arrays
+        test = None
     Xtr, ytr, Xte, _xsc, ysc = scale_xy(X_train, y_train, X_test)
 
     Xtr = Xtr.astype("float64")
@@ -415,9 +427,12 @@ def train_bart(
     if mu_samples.ndim == 2 and mu_samples.shape[0] != len(Xte) and mu_samples.shape[1] == len(Xte):
         mu_samples = mu_samples.T
     mu_samples = np.asarray(mu_samples, dtype=float)
+    sigma_samples = np.asarray(idata.posterior["sigma"].stack(sample=("chain", "draw")).values)
+    rng = np.random.default_rng(random_state)
+    y_samples = rng.normal(mu_samples, sigma_samples[np.newaxis, :])
     mu_mean_scaled = mu_samples.mean(axis=1)
-    lo_scaled = np.quantile(mu_samples, 0.025, axis=1)
-    hi_scaled = np.quantile(mu_samples, 0.975, axis=1)
+    lo_scaled = np.quantile(y_samples, 0.025, axis=1)
+    hi_scaled = np.quantile(y_samples, 0.975, axis=1)
 
     pred = inverse_y(mu_mean_scaled, ysc)
     lo = inverse_y(lo_scaled, ysc)

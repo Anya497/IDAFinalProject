@@ -30,11 +30,14 @@ PCA was fit only to the six-series mixed training subset after standardizing its
 
 ## 3. Experiment 1: published scenarios with known masses
 
-All models use the same test cycle IDs within each scenario. The inner GridSearchCV groups by dataset, fits both X and y scalers inside each fold, and scores predictions after conversion back to grams. SVR uses one consistent target scale during tuning and final training. All random seeds are 42. The MLP uses the study’s 512–512 architecture. Our motion segmentation and implementation differ from the source study, so this is a methodological reproduction rather than an exact numerical duplicate.
+All models use the same test cycle IDs within each scenario. Tabular model selection uses only training rows; inner splits group by dataset for known masses and nominal level for unseen masses. Scalers are fitted inside training folds, and target errors are scored in grams. SVR uses one consistent target scale during tuning and final training. All random seeds are 42. The MLP uses the study’s 512–512 architecture. Our motion segmentation and implementation differ from the source study, so this is a methodological reproduction rather than an exact numerical duplicate.
 
 | Model | R1 D4 | R2 D8 | Mixed D4+D8 | R1 → R2 | R2 → R1 |
 | --- | --- | --- | --- | --- | --- |
+| BART | 84.52 | 80.31 | 76.90 | 286.01 | 217.94 |
 | GPR | 9.64 | 13.65 | 6.10 | 579.94 | 578.50 |
+| LSTM | 33.27 | 20.03 | 32.85 | 1050.25 | 506.93 |
+| LightGBM | 3.14 | 0.05 | 4.28 | 297.67 | 219.01 |
 | LinearSVR | 5.68 | 4.88 | 6.61 | 506.68 | 1423.08 |
 | MLP | 6.60 | 10.15 | 6.89 | 201.08 | 2668.56 |
 | Median | 5.38 | 4.48 | 6.91 | 194.83 | 465.63 |
@@ -54,6 +57,7 @@ Cross-robot transfer is much worse in either direction. A high overall R² can c
 | Model | Cycle MAE (g) | Five-cycle mean MAE (g) |
 | --- | --- | --- |
 | RandomForest | 3.46 | 2.98 |
+| LightGBM | 4.28 | 3.94 |
 | RBFSVR | 5.09 | 4.19 |
 | GPR | 6.10 | 4.40 |
 | MLP | 6.89 | 5.62 |
@@ -63,6 +67,8 @@ Cross-robot transfer is much worse in either direction. A high overall R² can c
 | Ridge | 7.90 | 7.14 |
 | PolynomialRidge | 9.47 | 7.93 |
 | PLS | 13.29 | 11.63 |
+| LSTM | 32.85 | 32.78 |
+| BART | 76.90 | 53.69 |
 
 Table 2. Mixed-source errors on 160 cycles versus the mean of five predictions for each of 32 test recordings. Five cycles improve precision but are not five independent physical experiments.
 
@@ -76,7 +82,10 @@ For each robot, nominal levels are ranked 1–16 and divided into four interleav
 
 | Model | R1 | R2 | Mixed |
 | --- | --- | --- | --- |
+| BART | 138.88 | 117.46 | 84.75 |
 | GPR | 75.33 | 179.54 | 54.62 |
+| LSTM | 56.36 | 40.84 | 38.66 |
+| LightGBM | 112.13 | 131.74 | 90.30 |
 | LinearSVR | 19.77 | 13.47 | 11.70 |
 | MLP | 22.06 | 32.35 | 14.72 |
 | Median | 13.01 | 9.77 | 12.07 |
@@ -116,11 +125,54 @@ The supplementary check holds out one mass block and one local series at the sam
 
 PLS uses supervised latent components and was tested with 2, 4 and 8 components. Polynomial Ridge uses second-degree interactions with regularization. Neither beat the strongest simple models in the main mixed scenario. The full-record comparison is in `verified/supplementary_metrics.csv`; its 128-row training task is distinct from 640 cycle rows. For example, fixed-parameter RBF SVR scored 6.80 g on full-record features versus 5.09 g on cycles in mixed source. These are different estimands, not an increase in independent experiments.
 
-The fixed-kernel GPR scored 6.10 g on known masses and 54.62 g on unseen mixed masses. Optimizing kernel amplitude, length scale and noise **only on training data** improved the latter to 11.69 g. Its 95% Gaussian intervals covered 87.5% of mixed test cycles, below the nominal 95%; their mean width was 24.3 g. These are conditional model intervals, not guaranteed calibrated intervals. BART intervals for a latent mean μ would not be predictive intervals for new measurements. LSTM is not part of the final ranking because the simpler methods performed better in the initial comparison and a new sequence-model study would need its own train-only window design.
+The fixed-kernel GPR scored 6.10 g on known masses and 54.62 g on unseen mixed masses. Optimizing kernel amplitude, length scale and noise **only on training data** improved the latter to 11.69 g. Its 95% Gaussian intervals covered 87.5% of mixed test cycles, below the nominal 95%; their mean width was 24.3 g. These are conditional model intervals, not guaranteed calibrated intervals.
+
+### Models adapted from the accompanying implementation
+
+LightGBM uses training-only group cross-validation. BART retains 50 trees, two chains and 500 tuning plus 500 posterior draws per chain; its intervals include observation noise for a new mass estimate. LSTM retains two 64-unit recurrent layers and 60 epochs on evenly sampled points from each complete 909-sample motion, trained on Apple MPS. All three are evaluated on the same held-out recordings and mass blocks as the other models.
+
+| Model | Known mass MAE (g) | Unseen mass MAE (g) |
+| --- | --- | --- |
+| LightGBM | 4.28 | 90.30 |
+| BART | 76.90 | 84.75 |
+| LSTM | 32.85 | 38.66 |
+
+Table 5. Cycle MAE in the mixed-source known-mass test and mean of four unseen-mass folds. Sequence and Bayesian fits use the same outer splits but their original fixed training settings.
+
+LightGBM is competitive on known levels, but its unseen-level error remains much higher than that of the smooth linear and Gaussian models. LSTM performs less accurately on unseen levels and transfers poorly between physical robots. BART is less accurate in both pooled tests. These rankings describe these fixed training settings and two measured units.
+
+![Additional model comparison](verified/extended_comparison.png){width=65%}
+
+### Information in each motor
+
+The six statistics for each motor were fitted separately, then compared with all 36 features under the identical outer test splits. Random Forest and Linear SVR represent nonlinear and approximately linear responses. Every fit and tuning step uses training data only.
+
+| Model | Motor features | Known mass MAE (g) | Unseen mass MAE (g) |
+| --- | --- | --- | --- |
+| LinearSVR | A1 | 426.81 | 468.00 |
+| LinearSVR | A2 | 15.77 | 17.59 |
+| LinearSVR | A3 | 22.25 | 25.35 |
+| LinearSVR | A4 | 274.21 | 297.53 |
+| LinearSVR | A5 | 34.56 | 33.98 |
+| LinearSVR | A6 | 388.04 | 470.39 |
+| LinearSVR | All six | 6.61 | 11.70 |
+| RandomForest | A1 | 210.58 | 406.71 |
+| RandomForest | A2 | 26.17 | 104.21 |
+| RandomForest | A3 | 3.86 | 120.66 |
+| RandomForest | A4 | 113.38 | 313.82 |
+| RandomForest | A5 | 3.10 | 85.50 |
+| RandomForest | A6 | 160.97 | 354.22 |
+| RandomForest | All six | 3.46 | 74.12 |
+
+Table 6. Cycle MAE on known masses and mean cycle MAE over four unseen-mass folds. Recording-level paired Wilcoxon tests against all six motors, with Holm correction across the six comparisons per model, are saved in `verified/axis_tests.csv`. These are predictive ablations, not causal estimates of motor contribution.
+
+For Random Forest on known masses, A3 and A5 individually are close to all six, with Holm-adjusted p values 0.531 and 0.968. On unseen masses, all six are better than any single motor for both model types. Linear SVR shows a significant known-mass loss for every single motor after correction. Motor information is therefore task and model dependent.
+
+![Single motor versus all six](verified/axis_comparison.png){width=78%}
 
 ## 6. Statistical comparison
 
-The mixed test has 160 cycles in 32 recordings, with 16 recordings per robot. Prediction files retain dataset, robot, series, recording, nominal level and cycle. Models are aligned by exact recording ID before comparison. A stratified cluster bootstrap resamples recordings within each robot, giving Random Forest a recording MAE of 2.98 g and a 95% interval [1.17, 5.75] g. The global Friedman test on 32 recording errors gives p = 3.54e-7. Paired Wilcoxon tests use 32 recording errors and Holm adjustment over all 45 pairs. Random Forest versus RBF SVR has adjusted p = 1.000; this dataset does not establish a significant difference for that pair after correction. The Diebold–Mariano time-series test is not used because these predictions are clustered recordings rather than a forecast time series.
+The mixed test has 160 cycles in 32 recordings, with 16 recordings per robot. Prediction files retain dataset, robot, series, recording, nominal level and cycle. Models are aligned by exact recording ID before comparison. A stratified cluster bootstrap resamples recordings within each robot, giving Random Forest a recording MAE of 2.98 g and a 95% interval [1.17, 5.75] g. The global Friedman test on 32 recording errors for 13 models gives p = 5.25e-31. Paired Wilcoxon tests use 32 recording errors and Holm adjustment over all 78 pairs. Random Forest versus RBF SVR has adjusted p = 1.000; this dataset does not establish a significant difference for that pair after correction.
 
 These intervals describe repeat recordings on these two robots; they cannot quantify variability across a wider robot population. Nominal levels repeat across robots with slightly different gram values, so the mass block, not exact gram equality, is the exclusion unit.
 
@@ -134,7 +186,7 @@ These intervals describe repeat recordings on these two robots; they cannot quan
 
 ## Reproducibility and files
 
-Run `PYTHONPATH=src .venv/bin/python scripts/prepare_original_data.py`, then `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONPATH=src .venv/bin/python scripts/run_verified_study.py`, `PYTHONPATH=src:. .venv/bin/python scripts/run_gpr_optimized.py`, `PYTHONPATH=src .venv/bin/python scripts/run_supplementary.py`, and `PYTHONPATH=src .venv/bin/python scripts/build_report.py`. The first script downloads the original archive from Zenodo when absent and verifies its MD5. `report/verified/` contains test predictions, metrics, statistical tests and figures.
+Run `uv sync --extra extended`, then the preparation, verified study, extended models and motor ablation scripts documented in README. The first script downloads the original archive from Zenodo when absent and verifies its MD5. `report/verified/` contains test predictions, metrics, statistical tests and figures.
 
 ### Sources
 

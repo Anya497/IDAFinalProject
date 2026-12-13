@@ -171,29 +171,37 @@ def analyze(predictions, scores, df):
     (OUT/'gpr_coverage.json').write_text(json.dumps({'cycle_coverage_95':coverage,'n_cycles':len(cov)},indent=2))
 
 
+def scenario_masks(df):
+    known=[('same_robot_R1',['D1','D2','D3'],['D4']),
+           ('same_robot_R2',['D5','D6','D7'],['D8']),
+           ('transfer_R1_to_R2',['D1','D2','D3','D4'],['D5','D6','D7','D8']),
+           ('transfer_R2_to_R1',['D5','D6','D7','D8'],['D1','D2','D3','D4']),
+           ('mixed_source',['D1','D2','D3','D5','D6','D7'],['D4','D8'])]
+    for name, train_ds, test_ds in known:
+        yield name, 0, df.dataset.isin(train_ds), df.dataset.isin(test_ds), 'dataset'
+    for scope, robots in [('R1',['R1']),('R2',['R2']),('mixed',['R1','R2'])]:
+        subset=df.robot.isin(robots)
+        for fold in range(4):
+            levels={fold+1,fold+5,fold+9,fold+13}
+            yield (f'unseen_{scope}',fold,subset&~df.nominal_level.isin(levels),
+                   subset&df.nominal_level.isin(levels),'mass')
+    local_series=(df.series-1)%4
+    for fold in range(4):
+        levels={fold+1,fold+5,fold+9,fold+13}
+        yield ('unseen_mass_series',fold,
+               (~df.nominal_level.isin(levels))&(local_series!=fold),
+               df.nominal_level.isin(levels)&(local_series==fold),'mass')
+
+
 def main():
     OUT.mkdir(parents=True,exist_ok=True)
     df=pd.read_csv('report/features_verified.csv')
     assert len(df)==640 and df.recording.nunique()==128 and df.groupby('recording').size().eq(5).all()
     core=list(specs())
-    scenarios=[('same_robot_R1',['D1','D2','D3'],['D4']),('same_robot_R2',['D5','D6','D7'],['D8']),
-               ('transfer_R1_to_R2',['D1','D2','D3','D4'],['D5','D6','D7','D8']),
-               ('transfer_R2_to_R1',['D5','D6','D7','D8'],['D1','D2','D3','D4']),
-               ('mixed_source',['D1','D2','D3','D5','D6','D7'],['D4','D8'])]
     ps=[];ms=[]
-    for scenario,tr,te in scenarios:
-        p,m=run_one(df,scenario,0,df.dataset.isin(tr),df.dataset.isin(te),core,'dataset');ps+=p;ms+=m
-    for scope,robots in [('R1',['R1']),('R2',['R2']),('mixed',['R1','R2'])]:
-        subset=df.robot.isin(robots)
-        for fold in range(4):
-            levels={fold+1,fold+5,fold+9,fold+13}
-            p,m=run_one(df,f'unseen_{scope}',fold,subset&~df.nominal_level.isin(levels),subset&df.nominal_level.isin(levels),core,'mass');ps+=p;ms+=m
-    # Simultaneously hold out one series and one mass block on both robots.
-    for fold in range(4):
-        levels={fold+1,fold+5,fold+9,fold+13}
-        local_series=(df.series-1)%4
-        p,m=run_one(df,'unseen_mass_series',fold,(~df.nominal_level.isin(levels))&(local_series!=fold),
-                    df.nominal_level.isin(levels)&(local_series==fold),core,'mass');ps+=p;ms+=m
+    for scenario,fold,train_mask,test_mask,groups_kind in scenario_masks(df):
+        p,m=run_one(df,scenario,fold,train_mask,test_mask,core,groups_kind)
+        ps+=p;ms+=m
     predictions=pd.concat(ps,ignore_index=True); scores=pd.DataFrame(ms)
     predictions.to_csv(OUT/'cycle_predictions.csv',index=False);scores.to_csv(OUT/'cycle_metrics.csv',index=False)
     analyze(predictions,scores,df)
