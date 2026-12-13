@@ -1,4 +1,4 @@
-"""Run the corrected project study using Anya's src/ and scripts/ layout.
+"""Run the project study using the existing src/ and scripts/ layout.
 
 Examples:
     PYTHONPATH=src python scripts/run_final_study.py --mode paper
@@ -17,6 +17,7 @@ import pandas as pd
 from ida_payload.study import (
     MODELS,
     evaluate,
+    evaluate_recordings,
     feature_tables,
     fit_optimized_gpr,
     gram_metrics,
@@ -33,7 +34,8 @@ from ida_payload.study import (
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, default=Path("KUKA_payload_dataset.zip"))
-    parser.add_argument("--mode", choices=["paper", "study", "ablation", "optimized-gpr"],
+    parser.add_argument("--mode", choices=["paper", "recordings", "study", "ablation",
+                                           "recording-ablation", "optimized-gpr"],
                         default="paper")
     parser.add_argument("--model", action="append", choices=MODELS)
     parser.add_argument("--scenario", action="append")
@@ -53,6 +55,14 @@ def main():
         print(result.to_string(index=False))
         if output is not None:
             result.to_csv(output / "paper_recording_mlp.csv", index=False)
+    elif args.mode == "recordings":
+        predictions, scores = evaluate_recordings(
+            raw, records, args.model or MODELS,
+            set(args.scenario) if args.scenario else None, args.device)
+        print(scores.to_string(index=False))
+        if output is not None:
+            predictions.to_csv(output / "recording_predictions.csv", index=False)
+            scores.to_csv(output / "recording_metrics.csv", index=False)
     elif args.mode == "study":
         predictions, scores = evaluate(cycles, windows, args.model or MODELS,
                                        set(args.scenario) if args.scenario else None,
@@ -68,9 +78,13 @@ def main():
                 (output / "recording_tests.json").write_text(json.dumps(summary, indent=2))
                 pairs.to_csv(output / "wilcoxon_holm.csv", index=False)
                 intervals.to_csv(output / "recording_bootstrap.csv", index=False)
-    elif args.mode == "ablation":
+    elif args.mode in {"ablation", "recording-ablation"}:
+        analysis_table = cycles if args.mode == "ablation" else records.copy()
+        if args.mode == "recording-ablation":
+            analysis_table["nominal_level"] = analysis_table.groupby("robot").mass_g.transform(
+                lambda values: values.rank(method="dense").astype(int))
         scores, predictions = motor_ablation(
-            cycles, set(args.scenario) if args.scenario else None)
+            analysis_table, set(args.scenario) if args.scenario else None)
         print(scores.to_string(index=False))
         if output is not None:
             scores.to_csv(output / "motor_ablation.csv", index=False)

@@ -1,4 +1,4 @@
-"""Corrected study on the original ZIP, alongside Anya's original implementation.
+"""Project study on the original ZIP, alongside the existing implementation.
 
 The article uses one feature row per complete recording. Our extension uses five
 complete A2 movements per recording; all splits and paired tests respect recordings.
@@ -202,7 +202,7 @@ def fit_optimized_gpr(train: pd.DataFrame, test: pd.DataFrame):
 
 
 def fit_bart(train: pd.DataFrame, test: pd.DataFrame, seed: int = 42):
-    """Anya's 50-tree BART with a new-observation predictive interval."""
+    """The existing 50-tree BART with a new-observation predictive interval."""
     import pymc as pm
     import pymc_bart as pmb
 
@@ -233,15 +233,16 @@ def fit_bart(train: pd.DataFrame, test: pd.DataFrame, seed: int = 42):
 
 def fit_lstm(windows: np.ndarray, train_indices: np.ndarray,
              test_indices: np.ndarray, target: np.ndarray, device: str = "cpu"):
-    """Two-layer 64-unit LSTM on 512 points of each verified movement."""
+    """Two-layer 64-unit LSTM on 512 points of a movement or complete recording."""
     import torch
     from torch import nn
     from torch.utils.data import DataLoader, TensorDataset
 
     torch.manual_seed(42)
     torch.set_num_threads(1)
-    x_train = windows[train_indices][:, np.linspace(0, 908, 512, dtype=int), :]
-    x_test = windows[test_indices][:, np.linspace(0, 908, 512, dtype=int), :]
+    sample_points = np.linspace(0, windows.shape[1] - 1, 512, dtype=int)
+    x_train = windows[train_indices][:, sample_points, :]
+    x_test = windows[test_indices][:, sample_points, :]
     mean = x_train.mean(axis=(0, 1), keepdims=True)
     std = x_train.std(axis=(0, 1), keepdims=True)
     std[std == 0] = 1
@@ -283,11 +284,67 @@ def gram_metrics(truth, predicted) -> dict[str, float]:
     error = np.asarray(predicted) - np.asarray(truth)
     return {"MAE_g": float(np.abs(error).mean()),
             "RMSE_g": float(np.sqrt(np.mean(error**2))),
+            "MSE_g2": float(np.mean(error**2)),
+            "Accuracy_15g_pct": float(100 * np.mean(np.abs(error) <= 15)),
             "R2": float(r2_score(truth, predicted))}
 
 
+def recording_windows(raw: pd.DataFrame, records: pd.DataFrame) -> np.ndarray:
+    """Align one downsampled six-current sequence with each complete-record row."""
+    lookup = {name: part[AXES].to_numpy(dtype=np.float32)
+              for name, part in raw.groupby("recording", sort=False)}
+    return np.stack([lookup[name][np.linspace(0, len(lookup[name]) - 1, 512, dtype=int)]
+                     for name in records.recording])
+
+
+def recording_splits(records: pd.DataFrame):
+    """Article dataset splits followed by four unseen-mass folds."""
+    known = {"same_robot_R1", "same_robot_R2", "mixed_source",
+             "transfer_R1_to_R2", "transfer_R2_to_R1"}
+    for scenario, fold, train, test, kind in outer_splits(records):
+        if scenario in known or scenario == "unseen_mixed":
+            yield scenario, fold, train, test, kind
+
+
+def evaluate_recordings(raw: pd.DataFrame, records: pd.DataFrame, models=MODELS,
+                        scenarios: set[str] | None = None, device: str = "cpu"):
+    """Fit models on complete recordings; training-only tuning and untouched test IDs."""
+    records = records.copy()
+    records["nominal_level"] = records.groupby("robot").mass_g.transform(
+        lambda values: values.rank(method="dense").astype(int))
+    windows = recording_windows(raw, records) if "LSTM" in models else None
+    predictions, scores = [], []
+    for scenario, fold, train_mask, test_mask, kind in recording_splits(records):
+        if scenarios is None or scenario in scenarios:
+            train, test = records.loc[train_mask], records.loc[test_mask]
+            if set(train.recording) & set(test.recording):
+                raise ValueError("A recording crossed the outer split")
+            if kind == "mass" and set(train.nominal_level) & set(test.nominal_level):
+                raise ValueError("A held-out mass crossed the outer split")
+            for name in models:
+                if name not in MODELS:
+                    raise ValueError(f"Unknown model: {name}")
+                if name == "BART":
+                    pred, _, _ = fit_bart(train, test)
+                elif name == "LSTM":
+                    pred = fit_lstm(windows, np.flatnonzero(train_mask),
+                                    np.flatnonzero(test_mask), records.mass_g.to_numpy(), device)
+                else:
+                    pred = fit_tabular(name, train, test, kind)
+                row = test[["dataset", "robot", "series", "recording", "mass_g"]].copy()
+                row["scenario"], row["fold"], row["model"] = scenario, fold, name
+                row["prediction_g"] = pred
+                predictions.append(row)
+                scores.append({"scenario": scenario, "fold": fold, "model": name,
+                               "n_train": len(train), "n_test": len(test),
+                               **gram_metrics(test.mass_g, pred)})
+                print(f"record {scenario} fold {fold} {name}: "
+                      f"{scores[-1]['MAE_g']:.2f} g", flush=True)
+    return pd.concat(predictions, ignore_index=True), pd.DataFrame(scores)
+
+
 def paper_mlp(records: pd.DataFrame) -> pd.DataFrame:
-    """Check the article's four dataset questions at one row per recording."""
+    """Reconstruct the article's four fixed-split 512–512 MLP experiments."""
     cases = [("same_robot_R1", ["D1", "D2", "D3"], ["D4"]),
              ("same_robot_R2", ["D5", "D6", "D7"], ["D8"]),
              ("mixed_source", ["D1", "D2", "D3", "D5", "D6", "D7"], ["D4", "D8"]),
@@ -297,12 +354,43 @@ def paper_mlp(records: pd.DataFrame) -> pd.DataFrame:
     for name, train_ids, test_ids in cases:
         train = records[records.dataset.isin(train_ids)]
         test = records[records.dataset.isin(test_ids)]
-        model = _scaled(make_mlp())
-        model.fit(train[feature_columns()], train.mass_g)
-        pred = model.predict(test[feature_columns()])
+        pred = fit_paper_mlp(train, test)
         rows.append({"scenario": name, "n_train": len(train), "n_test": len(test),
                      **gram_metrics(test.mass_g, pred)})
     return pd.DataFrame(rows)
+
+
+def fit_paper_mlp(train: pd.DataFrame, test: pd.DataFrame) -> np.ndarray:
+    """ReLU 512–512, Adam 1e-3, MSE and 150 epochs on full-record features."""
+    import torch
+    from torch import nn
+    from torch.utils.data import DataLoader, TensorDataset
+
+    torch.manual_seed(42)
+    torch.set_num_threads(1)
+    x_scale, y_scale = StandardScaler(), StandardScaler()
+    x_train = torch.tensor(x_scale.fit_transform(train[feature_columns()]),
+                           dtype=torch.float32)
+    x_test = torch.tensor(x_scale.transform(test[feature_columns()]),
+                          dtype=torch.float32)
+    y_train = torch.tensor(y_scale.fit_transform(train[["mass_g"]]),
+                           dtype=torch.float32)
+    loader = DataLoader(TensorDataset(x_train, y_train), batch_size=32, shuffle=True,
+                        generator=torch.Generator().manual_seed(42))
+    network = nn.Sequential(nn.Linear(36, 512), nn.ReLU(), nn.Linear(512, 512),
+                            nn.ReLU(), nn.Linear(512, 1))
+    optimizer = torch.optim.Adam(network.parameters(), lr=1e-3)
+    network.train()
+    for _ in range(150):
+        for x_batch, y_batch in loader:
+            optimizer.zero_grad()
+            loss = nn.functional.mse_loss(network(x_batch), y_batch)
+            loss.backward()
+            optimizer.step()
+    network.eval()
+    with torch.no_grad():
+        prediction = network(x_test).numpy()
+    return y_scale.inverse_transform(prediction).ravel()
 
 
 def evaluate(cycles: pd.DataFrame, windows: np.ndarray, models=MODELS,
@@ -354,7 +442,7 @@ def motor_ablation(cycles: pd.DataFrame, scenarios: set[str] | None = None):
                 for axis in (*AXES, "All six"):
                     columns = feature_columns() if axis == "All six" else feature_columns([axis])
                     pred = fit_tabular(name, train, test, kind, columns)
-                    result = test[IDS].copy()
+                    result = test[[column for column in IDS if column in test]].copy()
                     result["scenario"], result["fold"] = scenario, fold
                     result["model"], result["motor"] = name, axis
                     result["prediction_g"] = pred
