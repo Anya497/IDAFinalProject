@@ -81,6 +81,21 @@ The known-mass mixed test has 32 independent recordings (16 per robot). A robot-
 
 BART's two-chain run produced convergence warnings, so its predictive intervals and rank are exploratory. Only one repeated motion trajectory, two physical robots and a limited payload range were measured. New robots, motion programs, payload geometry or temperature conditions require separate validation. The paper's architectural selection used D4 and D8 for comparison, so its published final test errors should be interpreted with that selection procedure in mind.
 
+## Four-fold comparisons used in the defense slides
+
+The presentation adds two matched tests on **R1 complete recordings**. In Experiment 1, each of D1–D4 is held out in turn (48 train, 16 test); all mass levels remain in training. In Experiment 2, four entire nominal mass levels are held out per fold (48 train, 16 test). The same four folds are used for Ridge, Random Forest, RBF SVR and the fixed 512–512 MLP. SVR is additionally trained on one robot and tested on the other with matched series or mass folds. The figures show the mean and standard deviation of each metric across four folds, rather than a standard error or a confidence interval. Tuning and scaling use training groups only.
+
+| R1 model | Unseen series MAE, g | Unseen masses MAE, g |
+|---|---:|---:|
+| Ridge | **14.66 ± 7.50** | **17.86 ± 4.74** |
+| MLP 512–512 | 24.40 ± 24.10 | 27.94 ± 7.66 |
+| Random Forest | 26.87 ± 15.94 | 73.63 ± 30.26 |
+| RBF SVR | 41.06 ± 58.44 | 36.68 ± 5.46 |
+
+The four-fold series result for SVR is uneven: D1 has 128.59 g MAE; D2–D4 have 16.12, 8.01 and 11.52 g. The single D4 split therefore describes a much easier held-out series than D1. For SVR, R1→R2 and R2→R1 have 580.21 and 581.84 g mean MAE in Experiment 1, and 579.67 and 593.89 g in Experiment 2. Within-robot tests are much easier, confirming that the units have distinct current signatures. In the R1-only motor ablation, A3 alone yields 12.80 g (Experiment 1) and 13.80 g (Experiment 2) for SVR, compared with 41.06 and 36.68 g for all six axes. For Random Forest, A5 alone leads the series test (23.26 g), while all six lead the unseen-mass test (73.63 g). Single-axis results show predictive information, not a causal motor contribution.
+
+The paper reports a final MLP D4 result of 13.37 g MAE, 16.19 g RMSE, 262.06 g² MSE and 62.50% within ±15 g. Its preliminary SVM benchmark reports 11.51 g MAE, 15.97 g RMSE and 254.90 g² MSE, but only accuracy within ±50 g. Those published values use different evaluations from these four-fold tests and are shown separately in the presentation. The paper did not report an unseen-mass test. Full per-fold MAE, RMSE, MSE, accuracy within ±15 g, relative MAE and individual predictions are saved by the main run as `presentation_metrics.csv` and `presentation_predictions.csv`; its R1 motor results are in `presentation_motors.csv`. The same run saves their charts in `presentation_plots/`.
+
 ## Secondary analysis: five movements per recording
 
 The existing project also has a distinct cycle-level extension. It detects five complete 909-sample A2 movements in each recording, giving 640 correlated windows. All five windows from one recording remain together in every split; paired tests average their predictions back to the recording level. On this *different observation unit*, Random Forest yields 3.46 g MAE on the known-mass mixed test, while Linear SVR yields 11.70 g on unseen mixed masses (a separately optimized GPR yields 11.69 g). These results are useful for studying within-recording information, but they must **not** be substituted for the article's one-recording-one-prediction numbers. All main comparisons above use complete recordings.
@@ -91,4 +106,4 @@ The article's central finding survives reconstruction: six-axis motor currents c
 
 ## Reproduction
 
-From the project directory, run `PYTHONPATH=src python scripts/run_final_study.py` to perform the complete study: the article reconstruction, ten-model full-recording benchmark, six-motor comparison, paired statistical check and the reported cycle extension. Results and one visual overview are saved to `~/Desktop/IDA_results`, outside the Git project. Pass `--output-dir` to choose another folder. Individual modes (`paper`, `recordings`, `recording-ablation`, `study`, `ablation`, `optimized-gpr`) remain available for focused reruns. The presentation shows the same results in a compact defense format. The source archive is unchanged (MD5 `efe9394bf2579f380832eed6d501c614`).
+From the project directory, run `make` to perform the complete study: the article reconstruction, ten-model full-recording benchmark, six-motor comparison, paired statistical check, the cycle extension and both four-fold presentation experiments. Results and one visual overview are saved to `~/Desktop/IDA_results`, outside the Git project. Pass `--output-dir` to choose another folder. Individual modes (`paper`, `recordings`, `recording-ablation`, `study`, `ablation`, `optimized-gpr`) remain available for focused reruns. The presentation shows the same results in a compact defense format. The source archive is unchanged (MD5 `efe9394bf2579f380832eed6d501c614`).

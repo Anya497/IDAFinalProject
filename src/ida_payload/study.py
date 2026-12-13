@@ -360,6 +360,85 @@ def paper_mlp(records: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def fourfold_robot_splits(records: pd.DataFrame):
+    """Matched four-fold series and mass tests within and between robot units."""
+    data = records.copy()
+    data['nominal_level'] = data.groupby('robot').mass_g.transform(
+        lambda values: values.rank(method='dense').astype(int))
+    local_series = (data.series - 1) % 4
+    for experiment in ('series', 'mass'):
+        for source, target in (('R1', 'R1'), ('R2', 'R2'),
+                               ('R1', 'R2'), ('R2', 'R1')):
+            for fold in range(4):
+                if experiment == 'series':
+                    train = data.robot.eq(source) & local_series.ne(fold)
+                    test = data.robot.eq(target) & local_series.eq(fold)
+                else:
+                    held = {fold + 1, fold + 5, fold + 9, fold + 13}
+                    train = data.robot.eq(source) & ~data.nominal_level.isin(held)
+                    test = data.robot.eq(target) & data.nominal_level.isin(held)
+                if set(data.loc[train, 'recording']) & set(data.loc[test, 'recording']):
+                    raise ValueError('A recording crossed the outer split')
+                if experiment == 'mass' and (
+                    set(data.loc[train, 'nominal_level']) &
+                    set(data.loc[test, 'nominal_level'])
+                ):
+                    raise ValueError('A nominal mass crossed the outer split')
+                yield data, experiment, source, target, fold, train, test
+
+
+def presentation_experiments(records: pd.DataFrame):
+    """Re-fit four methods and matched SVR transfer for the defense plots."""
+    metric_rows, predictions = [], []
+    for data, experiment, source, target, fold, train_mask, test_mask in fourfold_robot_splits(
+        records
+    ):
+        train, test = data.loc[train_mask], data.loc[test_mask]
+        models = ('MLP512', 'RBFSVR', 'RandomForest', 'Ridge') if source == target else ('RBFSVR',)
+        kind = 'dataset' if experiment == 'series' else 'mass'
+        for model in models:
+            predicted = (fit_paper_mlp(train, test) if model == 'MLP512'
+                         else fit_tabular(model, train, test, kind))
+            truth = test.mass_g.to_numpy()
+            result = {'experiment': experiment, 'train_robot': source,
+                      'test_robot': target, 'fold': fold, 'model': model,
+                      'n_train': len(train), 'n_test': len(test),
+                      **gram_metrics(truth, predicted),
+                      'Relative_MAE_pct': float(100 * np.mean(np.abs(predicted - truth) / truth))}
+            metric_rows.append(result)
+            rows = test[['dataset', 'robot', 'recording', 'mass_g']].copy()
+            rows['experiment'], rows['train_robot'] = experiment, source
+            rows['test_robot'], rows['fold'], rows['model'] = target, fold, model
+            rows['prediction_g'] = predicted
+            predictions.append(rows)
+            print(f'{experiment} {source}->{target} fold {fold} {model}: '
+                  f'{result["MAE_g"]:.2f} g', flush=True)
+    return pd.DataFrame(metric_rows), pd.concat(predictions, ignore_index=True)
+
+
+def presentation_motor_ablation(records: pd.DataFrame):
+    """R1-only, each axis versus all six in both four-fold experiments."""
+    rows = []
+    for data, experiment, source, target, fold, train_mask, test_mask in fourfold_robot_splits(
+        records
+    ):
+        if source == target == 'R1':
+            train, test = data.loc[train_mask], data.loc[test_mask]
+            kind = 'dataset' if experiment == 'series' else 'mass'
+            for model in ('RandomForest', 'RBFSVR'):
+                for motor in (*AXES, 'All six'):
+                    columns = (feature_columns() if motor == 'All six'
+                               else feature_columns([motor]))
+                    predicted = fit_tabular(model, train, test, kind, columns)
+                    truth = test.mass_g.to_numpy()
+                    rows.append({'experiment': experiment, 'robot': 'R1', 'fold': fold,
+                                 'model': model, 'motor': motor,
+                                 **gram_metrics(truth, predicted),
+                                 'Relative_MAE_pct': float(
+                                     100 * np.mean(np.abs(predicted - truth) / truth))})
+    return pd.DataFrame(rows)
+
+
 def fit_paper_mlp(train: pd.DataFrame, test: pd.DataFrame) -> np.ndarray:
     """ReLU 512–512, Adam 1e-3, MSE and 150 epochs on full-record features."""
     import torch

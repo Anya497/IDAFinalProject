@@ -30,9 +30,11 @@ from ida_payload.study import (
     outer_splits,
     paired_recording_tests,
     paper_mlp,
+    presentation_experiments,
+    presentation_motor_ablation,
     verify_cycle_table,
 )
-from ida_payload.viz import save_fig
+from ida_payload.viz import render_presentation_charts, save_fig
 
 
 def render_overview(raw: pd.DataFrame, records: pd.DataFrame, scores: pd.DataFrame,
@@ -88,16 +90,16 @@ def run_all(raw: pd.DataFrame, records: pd.DataFrame, cycles: pd.DataFrame,
             windows, output: Path, device: str) -> None:
     """Reconstruct the article, run the common benchmark and save reviewable results."""
     output.mkdir(parents=True, exist_ok=True)
-    print('1/5  Reconstructing the article MLP', flush=True)
+    print('1/6  Reconstructing the article MLP', flush=True)
     paper = paper_mlp(records)
     paper.to_csv(output / 'paper_recording_mlp.csv', index=False)
 
-    print('2/5  Comparing ten models on complete recordings', flush=True)
+    print('2/6  Comparing ten models on complete recordings', flush=True)
     predictions, scores = evaluate_recordings(raw, records, MODELS, device=device)
     predictions.to_csv(output / 'recording_predictions.csv', index=False)
     scores.to_csv(output / 'recording_metrics.csv', index=False)
 
-    print('3/5  Checking the six motors', flush=True)
+    print('3/6  Checking the six motors', flush=True)
     motor_table = records.copy()
     motor_table['nominal_level'] = motor_table.groupby('robot').mass_g.transform(
         lambda values: values.rank(method='dense').astype(int))
@@ -105,7 +107,7 @@ def run_all(raw: pd.DataFrame, records: pd.DataFrame, cycles: pd.DataFrame,
         motor_table, {'mixed_source', 'unseen_mixed'})
     motors.to_csv(output / 'motor_ablation.csv', index=False)
 
-    print('4/5  Checking paired errors and the cycle extension', flush=True)
+    print('4/6  Checking paired errors and the cycle extension', flush=True)
     test, pairs, intervals = paired_recording_tests(predictions)
     _, cycle_scores = evaluate(
         cycles, windows, ('RandomForest', 'LinearSVR'),
@@ -123,7 +125,16 @@ def run_all(raw: pd.DataFrame, records: pd.DataFrame, cycles: pd.DataFrame,
     gpr_scores = pd.DataFrame(gpr_rows)
     gpr_scores.to_csv(output / 'optimized_gpr.csv', index=False)
 
-    print('5/5  Saving the overview', flush=True)
+    print('5/6  Running four-fold series, mass and robot checks', flush=True)
+    slide_metrics, slide_predictions = presentation_experiments(records)
+    slide_motors = presentation_motor_ablation(records)
+    slide_metrics.to_csv(output / 'presentation_metrics.csv', index=False)
+    slide_predictions.to_csv(output / 'presentation_predictions.csv', index=False)
+    slide_motors.to_csv(output / 'presentation_motors.csv', index=False)
+    render_presentation_charts(slide_metrics, slide_predictions, slide_motors,
+                               output / 'presentation_plots')
+
+    print('6/6  Saving the overview', flush=True)
     render_overview(raw, records, scores, motors, output / 'overview.png')
     known = scores[scores.scenario == 'mixed_source'].set_index('model').MAE_g
     unseen = scores[scores.scenario == 'unseen_mixed'].groupby('model').MAE_g.mean()
@@ -151,6 +162,13 @@ def run_all(raw: pd.DataFrame, records: pd.DataFrame, cycles: pd.DataFrame,
              f'Cycle extension, optimized GPR unseen masses: {gpr_unseen:.2f} g',
              '', 'All results use complete recordings except cycle_metrics.csv and optimized_gpr.csv.',
              'The article and our reconstruction use the same splits but differ numerically.']
+    for experiment in ('series', 'mass'):
+        selected = slide_metrics[(slide_metrics.experiment == experiment) &
+                                 (slide_metrics.train_robot == 'R1') &
+                                 (slide_metrics.test_robot == 'R1')]
+        means = selected.groupby('model').MAE_g.mean()
+        lines.append(f'Four-fold R1 {experiment} leader: {means.idxmin()} '
+                     f'({means.min():.2f} g mean MAE)')
     (output / 'summary.txt').write_text('\n'.join(lines) + '\n')
     print('\n'.join(lines))
     print(f'\nResults saved in {output.resolve()}')
