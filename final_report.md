@@ -10,7 +10,7 @@ We estimate payload mass in grams from the currents of six motors during a repea
 
 The original trace contains five distinct current excursions followed by a long idle tail. Across all recordings, A2 mean current changes approximately monotonically with payload, while A5 energy also rises with mass. At the same mass, R1 and R2 form visibly offset current bands. There are no missing current values or repeated `(recording, cycle)` identifiers. We retain physical current spikes and exclude only the idle tail. **Interpretation:** mass is measurable, but robot-specific calibration and whole-recording validation are necessary. The notebook shows the raw trace, marked cycle boundaries, load–feature plots, correlation heatmap, robot distributions, and PCA scree plot.
 
-Each recording is segmented around five negative A2 current troughs. Every trace has exactly five detected troughs, spaced 908–910 samples apart. The selected complete window has 909 samples; idle current at the tail is excluded. No trace used a fallback. For each motor A1–A6 and each cycle we compute mean, minimum, maximum, median, population standard deviation, and energy $E_j=N^{-1}\sum_{t=1}^N I_{jt}^2$. The full-record comparison is supplementary because five cycles from one recording are correlated.
+In our extension, each recording is segmented around five negative A2 current troughs. Every trace has exactly five detected troughs, spaced 908–910 samples apart. The selected complete window has 909 samples; idle current at the tail is excluded. No trace used a fallback. For each motor A1–A6 and each cycle we compute mean, minimum, maximum, median, population standard deviation, and energy $E_j=N^{-1}\sum_{t=1}^N I_{jt}^2$. This gives 640 cycle rows from 128 recordings. The five rows from one recording remain correlated.
 
 ## Analysis design
 
@@ -20,7 +20,7 @@ We report $\mathrm{MAE}=n^{-1}\sum_i|y_i-\hat y_i|$ and $\mathrm{RMSE}=\sqrt{n^{
 
 ## Original article: experiment and findings
 
-[Bátrla et al. (2026)](https://www.mdpi.com/1424-8220/26/15/4867) recorded currents from the same two KUKA KR3 R540 units during five repeated A2 movements. They extracted six statistics per motor (mean, min, max, median, standard deviation, energy), standardized using training data, and used a 512–512 MLP trained for 150 epochs as the main regressor. Their preliminary benchmark also compared SVM, Random Forest, and LSTM, and they selected the 512–512 architecture from 64 candidates; the paper then reported the following main MLP test scenarios. It additionally used feature permutation to interpret the fitted model.
+[Bátrla et al. (2026)](https://www.mdpi.com/1424-8220/26/15/4867) recorded currents from the same two KUKA KR3 R540 units during five repeated A2 movements. They treated the complete measurement trace, containing all five movements, as one observation and extracted six statistics per motor (mean, min, max, median, standard deviation, energy) from that trace. Thus their feature table has one row per recording, rather than five cycle rows. They standardized using training data and used a 512–512 MLP trained for 150 epochs as the main regressor. Their preliminary benchmark also compared SVM, Random Forest, and LSTM, and they selected the 512–512 architecture from 64 candidates; the paper then reported the following main MLP test scenarios. It additionally used feature permutation to interpret the fitted model.
 
 | Paper training → test | Published MLP test MAE (g) | What it tests |
 |---|---:|---|
@@ -31,7 +31,7 @@ We report $\mathrm{MAE}=n^{-1}\sum_i|y_i-\hat y_i|$ and $\mathrm{RMSE}=\sqrt{n^{
 
 **Paper finding.** Current statistics can predict a represented payload on the tested unit, but direct transfer between nominally identical units worsens substantially. Exposure to both units in training reduces this gap. The paper did **not** hold out whole nominal mass levels to test arbitrary unseen masses.
 
-**What we repeat.** We use the original raw recordings, the same six feature definitions, a 512–512 MLP for 150 epochs, and those four dataset combinations. We also evaluate SVM/SVR, Random Forest, and LSTM. We reuse the selected 512–512 architecture instead of repeating the 64-candidate search on the reported test series. **What differs:** our cycle boundaries select complete movements, model libraries and some tuning choices differ, and we keep all selection inside training data. Therefore the following results reproduce the *questions and protocol*, not the paper's exact numeric pipeline. The article's preliminary four-model benchmark is a separate comparison and must not be conflated with its four-scenario MLP table.
+**What we repeat.** We use the original raw recordings, the same six feature definitions, a 512–512 MLP for 150 epochs, and those four dataset combinations. We also evaluate SVM/SVR, Random Forest, and LSTM. We reuse the selected 512–512 architecture instead of repeating the 64-candidate search on the reported test series. **What differs:** the paper computes one feature vector per complete recording, while we compute five, one for each selected movement. Model libraries and some tuning choices also differ, and we keep all selection inside training data. Therefore our results address the *same experimental questions* but are not an exact numerical replication. The article's preliminary four-model benchmark is a separate comparison and must not be conflated with its four-scenario MLP table.
 
 ## Our benchmark and extensions
 
@@ -118,7 +118,7 @@ BART 95% posterior predictive intervals cover 91.9% of known-mass mixed test cyc
 
 ## Final comparison: article and our study
 
-The paper value below is a published reference, while all “Our” rows are measured with our corrected cycle segmentation and common outer splits. “Unseen mixed” removes nominal mass levels from both units; the article did not report this experiment. MAE values are in grams.
+The paper value below is a published reference based on one feature vector and one prediction per complete recording. All “Our” rows use five cycle vectors per recording and common outer splits. “Unseen mixed” removes nominal mass levels from both units; the article did not report this experiment. MAE values are in grams, but the paper's recording-level error and our cycle-level errors are not directly comparable.
 
 | Model | Known mixed D4+D8 | Unseen mixed masses | R1 → R2 |
 |---|---:|---:|---:|
@@ -131,7 +131,7 @@ The paper value below is a published reference, while all “Our” rows are mea
 | Our BART | 76.90 | 84.75 | 286.01 |
 | Our LSTM | 32.85 | 38.66 | 1050.25 |
 
-Within our pipeline, Random Forest and LightGBM improve known-mass MAE over our MLP, but both are much worse on unseen levels. Linear SVR and optimized GPR lead on unseen masses. BART and LSTM are worse than the simpler leaders with the tested settings. Our MLP is numerically worse than the paper's mixed-source MLP (6.89 versus 5.37 g); because segmentation and implementation differ, the table does not establish that any of our models outperform the published method. The held-out-mass question is our main new contribution.
+Within our pipeline, Random Forest and LightGBM improve known-mass MAE over our MLP, but both are much worse on unseen levels. Linear SVR and optimized GPR lead on unseen masses. BART and LSTM are worse than the simpler leaders with the tested settings. Our MLP has a 6.89 g cycle MAE, while the paper reports 5.37 g per complete recording; these different units of evaluation do not establish which method is more accurate. The held-out-mass question is our main new contribution.
 
 ## Conclusions and limits
 
