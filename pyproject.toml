@@ -6,12 +6,11 @@ build-backend = "hatchling.build"
 name = "ida-final-project"
 version = "0.1.0"
 description = "Sensorless payload estimation for an industrial robot using internal motor-current signals."
-readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "matplotlib>=3.9,<4",
     "numpy>=2.0,<3",
-    "pandas>=2.2,<4",
+    "pandas>=2.2,<3",
     "pillow>=11,<14",
     "python-pptx>=1,<2",
     "scikit-learn>=1.5,<2",

@@ -186,7 +186,7 @@ These intervals describe repeat recordings on these two robots; they cannot quan
 
 ## Reproducibility and files
 
-Run `uv sync --extra extended`, then the preparation, verified study, extended models and motor ablation scripts documented in README. The first script downloads the original archive from Zenodo when absent and verifies its MD5. `report/verified/` contains test predictions, metrics, statistical tests and figures.
+Install Python 3.12 and run `uv sync --extra extended`. Execute the scripts in order: `scripts/prepare_original_data.py`, `scripts/run_verified_study.py`, `scripts/run_gpr_optimized.py`, `scripts/run_supplementary.py`, `scripts/run_extended_models.py --models LightGBM BART LSTM --device mps`, `scripts/run_axis_ablation.py`, `scripts/verify_outputs.py`, `scripts/build_report.py`, and `scripts/build_presentation.py`. Prefix each Python command with `uv run --extra extended python`; for the fitting scripts also set `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1`. On machines without Apple MPS use `--device cpu`. The first script downloads the original archive from Zenodo when absent and verifies its MD5.
 
 ### Sources
 
