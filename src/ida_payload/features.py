@@ -15,38 +15,27 @@ def split_into_cycles(
     axis: str = "A2",
     min_cycle_len: int = 200,
 ) -> list[pd.DataFrame]:
-    """Split one recording into n_cycles contiguous segments.
+    """Locate the five repeated A2 motions from their negative current troughs.
 
-    Primary strategy: detect n_cycles prominent peaks in the centered absolute
-    A2 signal, then cut at midpoints between consecutive peaks. This follows the
-    task note (split by A2 current peaks). Fallback: equal contiguous chunks.
+    The original traces have a long idle tail. Each motion starts shortly before
+    its negative trough; using the median trough spacing retains complete,
+    equal-duration motions and excludes the tail. A failed detection is an error.
     """
     x = rec[axis].to_numpy(dtype=float)
     if len(rec) < min_cycle_len * n_cycles:
-        return [rec.reset_index(drop=True)]
-
-    centered = np.abs(x - np.mean(x))
-    prominence = 0.5 * np.std(centered)
-    distance = max(min_cycle_len, len(x) // (n_cycles * 2))
-    peaks, props = find_peaks(centered, distance=distance, prominence=prominence)
-
-    if len(peaks) >= n_cycles:
-        order = np.argsort(props["prominences"])[::-1][:n_cycles]
-        selected = np.sort(peaks[order])
-        boundaries = [0]
-        for i in range(len(selected) - 1):
-            boundaries.append(int((selected[i] + selected[i + 1]) / 2))
-        boundaries.append(len(rec))
-        segments = []
-        for start, end in zip(boundaries[:-1], boundaries[1:]):
-            seg = rec.iloc[start:end]
-            if len(seg) >= min_cycle_len:
-                segments.append(seg.reset_index(drop=True))
-        if len(segments) == n_cycles:
-            return segments
-
-    edges = np.linspace(0, len(rec), n_cycles + 1, dtype=int)
-    return [rec.iloc[edges[i] : edges[i + 1]].reset_index(drop=True) for i in range(n_cycles)]
+        raise ValueError(f"Recording too short for {n_cycles} cycles: {len(rec)}")
+    peaks, _ = find_peaks(-x, distance=650, prominence=0.5)
+    if len(peaks) != n_cycles:
+        raise ValueError(f"Expected {n_cycles} A2 troughs; found {len(peaks)}")
+    spacing = np.diff(peaks)
+    period = int(np.median(spacing))
+    if np.max(np.abs(spacing - period)) > max(10, period * 0.05):
+        raise ValueError(f"Irregular A2 period: {spacing}")
+    start = max(0, int(peaks[0] - 50))
+    edges = [start + i * period for i in range(n_cycles + 1)]
+    if edges[-1] > len(rec):
+        raise ValueError("Cycle boundary exceeds recording")
+    return [rec.iloc[edges[i]:edges[i + 1]].reset_index(drop=True) for i in range(n_cycles)]
 
 
 def extract_features(segment: pd.DataFrame, axes: list[str] = AXES) -> dict[str, float]:

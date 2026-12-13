@@ -1,147 +1,142 @@
-# Final Report — Extended paper_reproducing (KUKA payload)
+# Sensorless payload estimation from KUKA motor currents
 
-## Setup
+Final project report | 13 December 2026
 
-- Data: preprocessed `KUKA_samples.csv`, 8 datasets D1-D8 (R1: D1-D4, R2: D5-D8), 16 masses, 5 A2 cycles per recording.
-- Observations: 640 cycle-level samples (80 per dataset), 36 features (6 stats × 6 axes A1-A6).
-- Validation: strict Leave-Dataset-Out by dataset (no cycle/sample shuffling).
-- Preprocessing: Z-score for X and y, fit on train only; predictions inverse-transformed to grams.
-- Scenarios: mixed_source (D1-D3,D5-D7→D4,D8), same_robot_R1 (D1-D3→D4), same_robot_R2 (D5-D7→D8), direct_cross_robot_r1_to_r2 (D1-D4→D5-D8).
+## 1. Research question and physical setup
 
-## Models
+Can six internal motor-current signals estimate the mass carried by a KUKA KR3 R540? The robot repeats an A2 lift-like movement from −75° to −120° and back. A2 is commanded to move; the other motors remain active and compensate for coupled dynamics. The current traces therefore encode both load and robot-specific calibration. The goal is continuous mass estimation, not classification among 16 labels. [Bátrla et al. (2026)](https://doi.org/10.3390/s26154867) describe the setup and published experiment.
 
-- MLP (512-512): ReLU, Adam, lr=1e-3, 150 epochs, MSE, random_state=42.
-- SVR (corrected): RBF kernel, tuned via GridSearchCV + GroupKFold (by dataset) on train; grid: C=[100,500,1000,5000], epsilon=[0.001,0.005,0.01], gamma=['scale',0.01,0.001], kernel=['rbf']. Scaling inside CV via Pipeline.
-- Random Forest: n_estimators=400, random_state=42.
-- LSTM: raw windowed signals (A1-A6), downsampled to 512 steps, 2-layer LSTM (hidden=64), Adam lr=1e-3, 60 epochs.
-- LightGBM: tuned via GroupKFold on train (num_leaves [7,15,31], learning_rate [0.03,0.05,0.1], n_estimators [100,300,500], min_child_samples [5,10,20], reg_alpha/reg_lambda [0,0.1,1]).
-- BART (pymc-bart): m=50 trees, chains=2, draws=500, tune=500; point prediction = posterior mean of mu; 95% credible interval = 2.5/97.5% quantiles of mu posterior.
+![A KUKA KR3 R540 from the source study](plots/kuka_kr3_paper.jpg){width=40%}
 
-## 1. Summary metrics (all models, all scenarios)
+Figure 1. One of the study robots. Source: Bátrla et al., Sensors 26(15), Figure 3, CC BY 4.0.
 
-| paper_reproducing | model | MAE_g | RMSE_g | MSE_g2 | R2 | Accuracy_15g_pct | Accuracy_50g_pct | coverage_95_pct |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| mixed_source | MLP_512_512 | 6.486 | 8.709 | 75.84 | 0.9998 | 90 | 100 | nan |
-| mixed_source | SVR_RBF_tuned | 5.064 | 6.124 | 37.51 | 0.9999 | 98.75 | 100 | nan |
-| mixed_source | RandomForest | 5.195 | 13.31 | 177.3 | 0.9996 | 90.62 | 98.12 | nan |
-| mixed_source | LSTM_raw | 27.49 | 32.73 | 1072 | 0.9976 | 28.12 | 88.75 | nan |
-| mixed_source | LightGBM | 11.57 | 31.37 | 983.9 | 0.9978 | 86.25 | 93.12 | nan |
-| mixed_source | BART | 66.21 | 84.64 | 7163 | 0.9839 | 12.5 | 46.25 | 50 |
-| same_robot_R1 | MLP_512_512 | 6.843 | 9.581 | 91.79 | 0.9998 | 92.5 | 100 | nan |
-| same_robot_R1 | SVR_RBF_tuned | 5.436 | 7.144 | 51.04 | 0.9999 | 93.75 | 100 | nan |
-| same_robot_R1 | RandomForest | 4.74 | 11.59 | 134.2 | 0.9997 | 93.75 | 97.5 | nan |
-| same_robot_R1 | LSTM_raw | 16.11 | 20.21 | 408.4 | 0.9991 | 56.25 | 98.75 | nan |
-| same_robot_R1 | LightGBM | 3.575 | 16.08 | 258.4 | 0.9994 | 96.25 | 97.5 | nan |
-| same_robot_R1 | BART | 83.49 | 105.4 | 1.11e+04 | 0.975 | 8.75 | 38.75 | 70 |
-| same_robot_R2 | MLP_512_512 | 9.761 | 11.58 | 134.2 | 0.9997 | 78.75 | 100 | nan |
-| same_robot_R2 | SVR_RBF_tuned | 5.064 | 6.351 | 40.34 | 0.9999 | 97.5 | 100 | nan |
-| same_robot_R2 | RandomForest | 4.549 | 8.56 | 73.28 | 0.9998 | 95 | 100 | nan |
-| same_robot_R2 | LSTM_raw | 19.46 | 25.93 | 672.5 | 0.9985 | 51.25 | 93.75 | nan |
-| same_robot_R2 | LightGBM | 2.802 | 6.129 | 37.57 | 0.9999 | 97.5 | 100 | nan |
-| same_robot_R2 | BART | 65.65 | 86.67 | 7512 | 0.9832 | 20 | 53.75 | 67.5 |
-| direct_cross_robot_r1_to_r2 | MLP_512_512 | 100.1 | 130.5 | 1.704e+04 | 0.9619 | 11.56 | 41.25 | nan |
-| direct_cross_robot_r1_to_r2 | SVR_RBF_tuned | 397 | 417.4 | 1.742e+05 | 0.6102 | 0 | 1.25 | nan |
-| direct_cross_robot_r1_to_r2 | RandomForest | 186.1 | 224.6 | 5.046e+04 | 0.8871 | 1.875 | 14.06 | nan |
-| direct_cross_robot_r1_to_r2 | LSTM_raw | 1001 | 1122 | 1.258e+06 | -1.815 | 0 | 0 | nan |
-| direct_cross_robot_r1_to_r2 | LightGBM | 174.6 | 203 | 4.122e+04 | 0.9078 | 0.625 | 10.62 | nan |
-| direct_cross_robot_r1_to_r2 | BART | 367.9 | 418.8 | 1.754e+05 | 0.6075 | 2.5 | 4.062 | 10.94 |
+## 2. Data and feature construction
 
-Full table: `report/all_models_results.csv`.
+The official [Zenodo archive](https://zenodo.org/records/21456277) was downloaded and verified against MD5 `efe9394bf2579f380832eed6d501c614`. It contains 128 original CSV traces and 685,400 current samples: 16 nominal mass levels × 4 series × 2 physical robots. Each trace records five repeated A2 movements at a 12 ms sampling period. R1 uses D1–D4 and R2 uses D5–D8. The same nominal level differs by up to a few grams between robots. No current spikes were removed.
 
-## 2. Bootstrap 95% CIs (mixed-source, 1000 resamples, N=160)
+For every detected motion, we calculate mean, minimum, maximum, median, population standard deviation and mean squared current for each of A1–A6: 36 features. This produces 640 cycle rows, but only 128 independently recorded traces. The separate full-record analysis has 128 rows and the same 36 definitions.
 
-| model | metric | mean | ci_low | ci_high |
-| --- | --- | --- | --- | --- |
-| MLP_512_512 | MAE_g | 6.473 | 5.618 | 7.34 |
-| MLP_512_512 | RMSE_g | 8.664 | 7.53 | 9.862 |
-| SVR_RBF_tuned | MAE_g | 5.056 | 4.539 | 5.581 |
-| SVR_RBF_tuned | RMSE_g | 6.114 | 5.531 | 6.665 |
-| RandomForest | MAE_g | 5.233 | 3.578 | 7.225 |
-| RandomForest | RMSE_g | 13.25 | 9.253 | 17.23 |
-| LSTM_raw | MAE_g | 27.44 | 24.66 | 30.31 |
-| LSTM_raw | RMSE_g | 32.65 | 29.54 | 36.14 |
-| LightGBM | MAE_g | 11.61 | 7.445 | 16.34 |
-| LightGBM | RMSE_g | 31.05 | 20.85 | 40.71 |
-| BART | MAE_g | 65.79 | 57.87 | 73.76 |
-| BART | RMSE_g | 83.9 | 72.72 | 95.44 |
+### Segmentation audit
 
-## 3. Statistical tests (mixed-source, absolute errors, N=160)
+We find the negative A2 current troughs to locate repeated motions. Every one of the 128 traces has exactly five troughs with 908–910 samples between them. The 50-sample lead-in and median period yield five complete 909-sample windows per trace. There was **zero fallback**; unexpected traces raise an error. The unused tail is 759–760 samples of post-motion idle current. The A2 energy coefficient of variation across the five cycles has median 0.41%. These same cycle boundaries are used for features and stability analysis.
 
-### Friedman test (all 6 models)
-- statistic = 434.978571
-- p-value = 8.53328e-92
+![Verified A2 boundaries](plots/cycles_D1_437.png){width=85%}
 
-### Pairwise Wilcoxon signed-rank + Holm-Bonferroni
-| model_a | model_b | statistic | p_value | p_holm |
-| --- | --- | --- | --- | --- |
-| SVR_RBF_tuned | BART | 28 | 8.871e-28 | 1.331e-26 |
-| MLP_512_512 | BART | 52 | 1.39e-27 | 1.947e-26 |
-| RandomForest | BART | 303 | 1.386e-25 | 1.801e-24 |
-| SVR_RBF_tuned | LSTM_raw | 314 | 1.688e-25 | 2.026e-24 |
-| MLP_512_512 | LSTM_raw | 465 | 2.453e-24 | 2.698e-23 |
-| RandomForest | LSTM_raw | 780 | 5.28e-22 | 5.28e-21 |
-| LightGBM | BART | 1075 | 6.241e-20 | 5.617e-19 |
-| LSTM_raw | BART | 1915 | 1.268e-14 | 1.014e-13 |
-| LSTM_raw | LightGBM | 2074 | 1.021e-13 | 7.148e-13 |
-| MLP_512_512 | RandomForest | 3688 | 2.753e-06 | 1.652e-05 |
-| SVR_RBF_tuned | RandomForest | 4078 | 5.721e-05 | 0.0002861 |
-| RandomForest | LightGBM | 4686 | 0.002806 | 0.01123 |
-| MLP_512_512 | LightGBM | 4846 | 0.006615 | 0.01985 |
-| MLP_512_512 | SVR_RBF_tuned | 5025 | 0.01592 | 0.03185 |
-| SVR_RBF_tuned | LightGBM | 5176 | 0.03129 | 0.03185 |
+Figure 2. Real D1 trace, 437 g. Dashed lines mark motion boundaries; the flat tail is excluded.
 
-### Diebold-Mariano (selected pairs: MLP, RF, LightGBM, BART)
-| model_a | model_b | loss | dm_statistic | p_value | mean_loss_diff |
+### Correlation and dimension
+
+PCA was fit only to the six-series mixed training subset after standardizing its 36 features. The first four components explain 95.3% of variance; Kaiser retains 4 and Broken Stick retains 3. This describes redundancy, not predictive sufficiency. A train-only eight-component Ridge model was weaker than the 36-feature RBF SVR in the mixed test (30.88 versus 5.09 g cycle MAE). The A2/A3/A5 Ridge baseline scored 21.55 g. Correlated features can destabilize OLS coefficients and alter distance-based models; Ridge and PLS are explicit checks.
+
+## 3. Experiment 1: published scenarios with known masses
+
+All models use the same test cycle IDs within each scenario. The inner GridSearchCV groups by dataset, fits both X and y scalers inside each fold, and scores predictions after conversion back to grams. SVR uses one consistent target scale during tuning and final training. All random seeds are 42. The MLP uses the study’s 512–512 architecture. Our motion segmentation and implementation differ from the source study, so this is a methodological reproduction rather than an exact numerical duplicate.
+
+| Model | R1 D4 | R2 D8 | Mixed D4+D8 | R1 → R2 | R2 → R1 |
 | --- | --- | --- | --- | --- | --- |
-| MLP_512_512 | RandomForest | squared_error | -1.791 | 0.07523 | -101.4 |
-| MLP_512_512 | RandomForest | absolute_error | 1.359 | 0.176 | 1.291 |
-| MLP_512_512 | LightGBM | squared_error | -2.996 | 0.003176 | -908 |
-| MLP_512_512 | LightGBM | absolute_error | -2.221 | 0.02779 | -5.079 |
-| MLP_512_512 | BART | squared_error | -7.126 | 3.402e-11 | -7087 |
-| MLP_512_512 | BART | absolute_error | -14.01 | 1.517e-29 | -59.72 |
-| RandomForest | LightGBM | squared_error | -3.091 | 0.002353 | -806.6 |
-| RandomForest | LightGBM | absolute_error | -3.65 | 0.0003552 | -6.37 |
-| RandomForest | BART | squared_error | -6.984 | 7.379e-11 | -6986 |
-| RandomForest | BART | absolute_error | -13.81 | 5.21e-29 | -61.02 |
-| LightGBM | BART | squared_error | -5.785 | 3.745e-08 | -6179 |
-| LightGBM | BART | absolute_error | -10.78 | 1.114e-20 | -54.65 |
+| GPR | 9.64 | 13.65 | 6.10 | 579.94 | 578.50 |
+| LinearSVR | 5.68 | 4.88 | 6.61 | 506.68 | 1423.08 |
+| MLP | 6.60 | 10.15 | 6.89 | 201.08 | 2668.56 |
+| Median | 5.38 | 4.48 | 6.91 | 194.83 | 465.63 |
+| OLS | 5.12 | 5.00 | 7.48 | 528.40 | 1886.51 |
+| PLS | 8.72 | 16.27 | 13.29 | 94.52 | 469.81 |
+| PolynomialRidge | 14.18 | 8.76 | 9.47 | 1005.43 | 2631.77 |
+| RBFSVR | 5.20 | 5.72 | 5.09 | 579.09 | 578.50 |
+| RandomForest | 3.64 | 3.14 | 3.46 | 133.02 | 184.15 |
+| Ridge | 5.77 | 5.71 | 7.90 | 381.70 | 1580.90 |
 
-## 4. BART uncertainty coverage (95% credible interval)
+Table 1. Test cycle MAE in grams. The source paper reports MLP MAE of 13.37 g (R1 D4), 2.60 g (R2 D8), 5.37 g (mixed) and 80.54 g (R1→R2). Our MLP gives 6.89 g in the mixed test. The paper selected its MLP architecture using D4 and D8, which limits a strictly independent test interpretation; our model selection stays inside the training portion. Different motion windows and model libraries also limit exact replication.
 
-- Mixed-source (D4,D8): **50.00%**
-- Direct cross-robot R1→R2 (D5-D8): **10.94%**
+Cross-robot transfer is much worse in either direction. A high overall R² can coexist with a large bias across the 434–2609 g range, so MAE and bias are central. The table shows some linear models fail sharply under unit shift. This is evidence against deploying a model on another physical robot without calibration data.
 
-## 5. Plots
+### Combining five cycle predictions
 
-- `plots/abs_error_boxplot_mixed_source.png`
-- `plots/wilcoxon_holm_pvalues_mixed_source.png`
-- `plots/bart_intervals_mixed_source.png`
-- `plots/bart_intervals_cross_robot_r1_to_r2.png`
+| Model | Cycle MAE (g) | Five-cycle mean MAE (g) |
+| --- | --- | --- |
+| RandomForest | 3.46 | 2.98 |
+| RBFSVR | 5.09 | 4.19 |
+| GPR | 6.10 | 4.40 |
+| MLP | 6.89 | 5.62 |
+| LinearSVR | 6.61 | 5.77 |
+| Median | 6.91 | 6.08 |
+| OLS | 7.48 | 6.58 |
+| Ridge | 7.90 | 7.14 |
+| PolynomialRidge | 9.47 | 7.93 |
+| PLS | 13.29 | 11.63 |
 
-## 6. Analytical conclusions
+Table 2. Mixed-source errors on 160 cycles versus the mean of five predictions for each of 32 test recordings. Five cycles improve precision but are not five independent physical experiments.
 
-### 6.1. Why 640 single cycles instead of 128 full files improves trees and test power
+![Predicted versus actual mass](verified/predicted_vs_actual.png){width=55%}
 
-- Splitting each 16-mass × 5-cycle recording into 5 cycle-level observations increases the sample from 128 to 640 (80 per dataset) while preserving the same physical measurements. This gives tree ensembles (RF/LightGBM/BART) more training rows to learn stable split thresholds and reduces estimator variance from cycle-to-cycle noise.
-- For statistical tests, mixed-source evaluation yields N=160 paired test errors (instead of 32), which substantially increases power of paired nonparametric tests (Friedman/Wilcoxon/DM): moderate differences become detectable and confidence intervals narrow.
-- Tradeoff: cycles from the same recording are correlated; Leave-Dataset-Out by dataset prevents leakage across datasets/robots, but effective independent sample size is between 32 and 160. The split remains methodologically safe for dataset-level generalization.
+![Residuals versus mass](verified/residuals_vs_mass.png){width=68%}
 
-### 6.2. Did LightGBM/BART beat MLP (512-512) and Random Forest? Is it statistically significant (p < 0.05)?
+## 4. Experiment 2: masses absent from training
 
-- Mixed-source MAE (g): SVR_tuned=5.06, RF=5.20, MLP=6.49, LightGBM=11.57, LSTM=27.49, BART=66.21.
-- After SVR correction (C/epsilon/gamma tuned by GridSearchCV+GroupKFold), SVR became the best/among-best model on mixed-source (MAE 5.06 g, RMSE 6.12 g, Acc@15 98.75%), confirming the previous poor SVR result was caused by underfitting/mis-specified C and epsilon (epsilon=0.1 on standardized target created a too-wide insensitive zone).
-- LightGBM did NOT beat MLP/RF/SVR on mixed-source; it was significantly worse than MLP/RF/SVR by Wilcoxon Holm-adjusted tests (see table).
-- BART did NOT beat MLP/RF/SVR; it was significantly worse than all stronger models (p_holm << 0.05).
-- Overall: LightGBM/BART do not outperform the best models in this mixed-source setup; SVR (properly tuned), RF, and MLP are the top group. Statistical significance should be read from the Wilcoxon Holm and DM tables above (p < 0.05 = significant).
-- Wilcoxon (Holm): SVR_RBF_tuned vs BART: p=8.871e-28, p_holm=1.331e-26.
-- Wilcoxon (Holm): MLP_512_512 vs BART: p=1.39e-27, p_holm=1.947e-26.
-- Wilcoxon (Holm): RandomForest vs BART: p=1.386e-25, p_holm=1.801e-24.
-- Wilcoxon (Holm): RandomForest vs LightGBM: p=0.002806, p_holm=0.01123.
-- Wilcoxon (Holm): MLP_512_512 vs LightGBM: p=0.006615, p_holm=0.01985.
-- Wilcoxon (Holm): SVR_RBF_tuned vs LightGBM: p=0.03129, p_holm=0.03185.
+For each robot, nominal levels are ranked 1–16 and divided into four interleaved blocks: {1,5,9,13}, {2,6,10,14}, {3,7,11,15}, {4,8,12,16}. Each block is held out once. When both robots are pooled, the same nominal level is removed from both. No recording is split between train and test. Inner validation groups by nominal level, so tuning never sees the outer held-out masses. The values below are means of four equal-sized fold MAEs.
 
-### 6.3. BART uncertainty under domain shift (R1 → R2)
+| Model | R1 | R2 | Mixed |
+| --- | --- | --- | --- |
+| GPR | 75.33 | 179.54 | 54.62 |
+| LinearSVR | 19.77 | 13.47 | 11.70 |
+| MLP | 22.06 | 32.35 | 14.72 |
+| Median | 13.01 | 9.77 | 12.07 |
+| OLS | 17.56 | 16.92 | 12.68 |
+| PLS | 17.41 | 32.20 | 19.04 |
+| PolynomialRidge | 34.77 | 30.02 | 19.58 |
+| RBFSVR | 26.00 | 72.85 | 15.40 |
+| RandomForest | 67.14 | 57.63 | 74.12 |
+| Ridge | 17.71 | 12.16 | 12.78 |
+| GPR optimized | 15.40 | 12.73 | 11.69 |
 
-- Mixed-source (D4,D8): 95% credible-interval coverage = **50.00%** (below nominal 95%, undercoverage in this configuration).
-- Direct cross-robot transfer R1→R2 (D5-D8): coverage drops to **10.94%**, while error increases sharply (BART MAE 367.9 g; SVR also degrades badly to 397.0 g on cross-robot).
-- Interpretation: BART uncertainty does not provide reliable out-of-domain warning. Under domain shift intervals fail to cover true masses (overconfident/wrong). Posterior uncertainty is conditional on the training manifold and does not automatically expand for a physically different robot; mixed-source training or explicit OOD/domain-shift detection is required.
+Table 3. Cycle MAE in grams on unseen masses. Optimized GPR uses a train-only marginal-likelihood fit of an RBF plus noise kernel; its values are reported separately from the fixed-kernel CV model.
+
+![Known and unseen mass accuracy](verified/known_vs_unseen.png){width=68%}
+
+The main result is a ranking reversal. Random Forest is strongest on repeated known mass levels (3.46 g cycle MAE in mixed source), but rises to 74.12 g when masses are absent. Median regression, Linear SVR and optimized GPR reach about 12 g in the mixed unseen task. A tree ensemble predicts from observed target regions and cannot extend naturally beyond the training mass range. These results, especially the R2 folds, support that explanation rather than an assumption about algorithms.
+
+### Interpolation versus extrapolation
+
+Interpolation covers held-out levels inside the training range; extrapolation covers the lowest and highest level when absent.
+
+| Model | Extrapolation | Interpolation |
+| --- | --- | --- |
+| GPR optimized | 24.46 | 9.86 |
+| LinearSVR | 20.64 | 10.42 |
+| Median | 27.02 | 9.93 |
+| RBFSVR | 34.96 | 12.60 |
+| RandomForest | 145.62 | 63.90 |
+
+Table 4. Mixed-source cycle MAE in grams. There are 560 interpolation cycles and 80 extrapolation cycles across the four folds. Even optimized GPR deteriorates at the range edges; its RBF prior eventually reverts away from training data. Linear and median models retain more stable extrapolation.
+
+### Unseen mass and series together
+
+The supplementary check holds out one mass block and one local series at the same time. It uses the intersection as test and excludes both groups from train. Its four-fold mean cycle MAEs are Median 14.7 g, LinearSVR 14.7 g. Full crossed results are in `verified/cycle_metrics.csv` under `unseen_mass_series`. This is a harder robustness check with fewer training traces.
+
+## 5. Additional models and sensitivity
+
+PLS uses supervised latent components and was tested with 2, 4 and 8 components. Polynomial Ridge uses second-degree interactions with regularization. Neither beat the strongest simple models in the main mixed scenario. The full-record comparison is in `verified/supplementary_metrics.csv`; its 128-row training task is distinct from 640 cycle rows. For example, fixed-parameter RBF SVR scored 6.80 g on full-record features versus 5.09 g on cycles in mixed source. These are different estimands, not an increase in independent experiments.
+
+The fixed-kernel GPR scored 6.10 g on known masses and 54.62 g on unseen mixed masses. Optimizing kernel amplitude, length scale and noise **only on training data** improved the latter to 11.69 g. Its 95% Gaussian intervals covered 87.5% of mixed test cycles, below the nominal 95%; their mean width was 24.3 g. These are conditional model intervals, not guaranteed calibrated intervals. BART intervals for a latent mean μ would not be predictive intervals for new measurements. LSTM is not part of the final ranking because the simpler methods performed better in the initial comparison and a new sequence-model study would need its own train-only window design.
+
+## 6. Statistical comparison
+
+The mixed test has 160 cycles in 32 recordings, with 16 recordings per robot. Prediction files retain dataset, robot, series, recording, nominal level and cycle. Models are aligned by exact recording ID before comparison. A stratified cluster bootstrap resamples recordings within each robot, giving Random Forest a recording MAE of 2.98 g and a 95% interval [1.17, 5.75] g. The global Friedman test on 32 recording errors gives p = 3.54e-7. Paired Wilcoxon tests use 32 recording errors and Holm adjustment over all 45 pairs. Random Forest versus RBF SVR has adjusted p = 1.000; this dataset does not establish a significant difference for that pair after correction. The Diebold–Mariano time-series test is not used because these predictions are clustered recordings rather than a forecast time series.
+
+These intervals describe repeat recordings on these two robots; they cannot quantify variability across a wider robot population. Nominal levels repeat across robots with slightly different gram values, so the mass block, not exact gram equality, is the exclusion unit.
+
+## 7. Defense conclusions and limitations
+
+1. Current signals estimate payload precisely when the relevant masses and robot units are represented in training. In the mixed D4+D8 test, Random Forest yields 2.98 g recording MAE.
+2. Continuous generalization is a different task. On unknown mixed masses, optimized GPR and Linear SVR are near 11.7 g cycle MAE; Random Forest reaches 74.1 g.
+3. Extrapolation beyond the training range remains harder than interpolation. Collect calibration masses near the planned operating limits.
+4. Direct transfer between physical robots is unreliable. At least some calibration data from each unit are needed.
+5. The experiment has only two robots, one commanded A2 trajectory and 16 nominal levels. Results do not establish accuracy for other robot units, trajectories or payload geometries.
+
+## Reproducibility and files
+
+Run `PYTHONPATH=src .venv/bin/python scripts/prepare_original_data.py`, then `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONPATH=src .venv/bin/python scripts/run_verified_study.py`, `PYTHONPATH=src:. .venv/bin/python scripts/run_gpr_optimized.py`, `PYTHONPATH=src .venv/bin/python scripts/run_supplementary.py`, and `PYTHONPATH=src .venv/bin/python scripts/build_report.py`. The first script downloads the original archive from Zenodo when absent and verifies its MD5. `report/verified/` contains test predictions, metrics, statistical tests and figures.
+
+### Sources
+
+- Bátrla, A. et al. (2026), [Sensorless Payload Estimation in an Industrial Robot Using Internal Motor-Current Signals](https://doi.org/10.3390/s26154867), Sensors 26(15), 4867.
+- Bátrla, A. et al. (2026), [Motor-Current Dataset for Cycle-Level Payload Estimation on Two KUKA KR3 Robots](https://zenodo.org/records/21456277), Zenodo, CC BY 4.0.

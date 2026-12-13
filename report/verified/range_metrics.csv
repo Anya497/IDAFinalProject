@@ -1,0 +1,67 @@
+scope,model,region,MAE_g,n_cycles
+R1,GPR,Extrapolation,249.13465282,40
+R1,GPR,Interpolation,50.50369282,280
+R1,LinearSVR,Extrapolation,28.58093406,40
+R1,LinearSVR,Interpolation,18.51199781,280
+R1,MLP,Extrapolation,23.52089318,40
+R1,MLP,Interpolation,21.85309028,280
+R1,Median,Extrapolation,18.17399055,40
+R1,Median,Interpolation,12.27635136,280
+R1,OLS,Extrapolation,28.2638951,40
+R1,OLS,Interpolation,16.03593594,280
+R1,PLS,Extrapolation,16.84387067,40
+R1,PLS,Interpolation,17.48923565,280
+R1,PolynomialRidge,Extrapolation,33.81988723,40
+R1,PolynomialRidge,Interpolation,34.91010557,280
+R1,RBFSVR,Extrapolation,41.77748301,40
+R1,RBFSVR,Interpolation,23.74501829,280
+R1,RandomForest,Extrapolation,145.681,40
+R1,RandomForest,Interpolation,55.92257143,280
+R1,Ridge,Extrapolation,24.19724415,40
+R1,Ridge,Interpolation,16.78165342,280
+R2,GPR,Extrapolation,1037.20273169,40
+R2,GPR,Interpolation,57.01947791,280
+R2,LinearSVR,Extrapolation,47.84312057,40
+R2,LinearSVR,Interpolation,8.56088967,280
+R2,MLP,Extrapolation,98.63443513,40
+R2,MLP,Interpolation,22.8789204,280
+R2,Median,Extrapolation,29.27131921,40
+R2,Median,Interpolation,6.98515755,280
+R2,OLS,Extrapolation,73.56088469,40
+R2,OLS,Interpolation,8.8312172,280
+R2,PLS,Extrapolation,98.17383082,40
+R2,PLS,Interpolation,22.77872254,280
+R2,PolynomialRidge,Extrapolation,90.84149395,40
+R2,PolynomialRidge,Interpolation,21.33051268,280
+R2,RBFSVR,Extrapolation,459.74146299,40
+R2,RBFSVR,Interpolation,17.58007861,280
+R2,RandomForest,Extrapolation,159.84425,40
+R2,RandomForest,Interpolation,43.03330357,280
+R2,Ridge,Extrapolation,45.24510902,40
+R2,Ridge,Interpolation,7.43584538,280
+mixed,GPR,Extrapolation,254.43348029,80
+mixed,GPR,Interpolation,26.07327144,560
+mixed,LinearSVR,Extrapolation,20.64382181,80
+mixed,LinearSVR,Interpolation,10.41801668,560
+mixed,MLP,Extrapolation,21.84722279,80
+mixed,MLP,Interpolation,13.69686215,560
+mixed,Median,Extrapolation,27.01980443,80
+mixed,Median,Interpolation,9.93117718,560
+mixed,OLS,Extrapolation,19.73375343,80
+mixed,OLS,Interpolation,11.67625033,560
+mixed,PLS,Extrapolation,45.04838336,80
+mixed,PLS,Interpolation,15.32047941,560
+mixed,PolynomialRidge,Extrapolation,40.22327801,80
+mixed,PolynomialRidge,Interpolation,16.63308711,560
+mixed,RBFSVR,Extrapolation,34.96498907,80
+mixed,RBFSVR,Interpolation,12.6018378,560
+mixed,RandomForest,Extrapolation,145.62398958,80
+mixed,RandomForest,Interpolation,63.90348586,560
+mixed,Ridge,Extrapolation,25.70916412,80
+mixed,Ridge,Interpolation,10.92798805,560
+R1,GPR optimized,Extrapolation,17.89798936,40
+R1,GPR optimized,Interpolation,15.03840717,280
+R2,GPR optimized,Extrapolation,47.57507567,40
+R2,GPR optimized,Interpolation,7.75474481,280
+mixed,GPR optimized,Extrapolation,24.45526799,80
+mixed,GPR optimized,Interpolation,9.86133475,560

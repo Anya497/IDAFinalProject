@@ -255,15 +255,17 @@ def tune_svr_groupkfold(
     # To avoid leakage, we use a pipeline-like manual approach via GridSearchCV on pre-scaled data
     # is acceptable here? No - scaling should be inside folds. Use Pipeline.
     from sklearn.pipeline import Pipeline
+    from sklearn.compose import TransformedTargetRegressor
 
     pipe = Pipeline([
         ("scaler", StandardScaler()),
         ("model", SVR()),
     ])
-    grid = {f"model__{k}": v for k, v in param_grid.items()}
+    estimator = TransformedTargetRegressor(regressor=pipe, transformer=StandardScaler())
+    grid = {f"regressor__model__{k}": v for k, v in param_grid.items()}
     cv_splits = list(gkf.split(X, y, groups=groups))
     search = GridSearchCV(
-        pipe,
+        estimator,
         grid,
         cv=cv_splits,
         scoring="neg_mean_absolute_error",
@@ -271,7 +273,7 @@ def tune_svr_groupkfold(
         refit=False,
     )
     search.fit(X, y)
-    best_params = {k.replace("model__", ""): v for k, v in search.best_params_.items()}
+    best_params = {k.replace("regressor__model__", ""): v for k, v in search.best_params_.items()}
     best = {
         "params": best_params,
         "C": best_params["C"],

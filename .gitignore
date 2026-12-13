@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Generated local analysis files and downloaded raw archive
+/data/
+/report/
+/scripts/run_eda.py
+/scripts/run_paper_reproducing.py
+/scripts/run_paper_reproducing_extended.py
