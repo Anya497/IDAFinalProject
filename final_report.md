@@ -1,0 +1,125 @@
+# Sensorless estimation of a KUKA KR3 R540 payload
+
+Final project report · 13 December 2026
+
+## Question and data
+
+We estimate payload mass in grams from the currents of six motors during a repeated A2 movement. The two questions are whether a model recognizes mass levels present in training and whether it interpolates to masses absent from training. The official raw archive contains 128 recordings (two physical robots × 16 nominal masses × four series), 685,400 current samples, and five movements per recording. Raw archive MD5: `efe9394bf2579f380832eed6d501c614`. The supplied consolidated table has 640 cycle rows, metadata, and 36 current features.
+
+Each recording is segmented around five negative A2 current troughs. Every trace has exactly five detected troughs, spaced 908–910 samples apart. The selected complete window has 909 samples; idle current at the tail is excluded. No trace used a fallback. For each motor A1–A6 and each cycle we compute mean, minimum, maximum, median, population standard deviation, and energy $E_j=N^{-1}\sum_{t=1}^N I_{jt}^2$. The full-record comparison is supplementary because five cycles from one recording are correlated.
+
+## Analysis design
+
+Known-mass tests hold out D4 for R1, D8 for R2, both for the mixed test, or all recordings from one robot for transfer. Unseen-mass tests hold out one of four interleaved blocks of nominal mass levels at a time; each block is removed from both robots in the pooled test. The additional crossed test also excludes one local series. All models see identical outer test IDs. All five cycles of a recording stay together. Preprocessing and model selection use training rows only; inner validation is grouped by dataset for known masses and nominal level for unseen masses. This prevents a test recording or held-out mass from entering tuning.
+
+We report $\mathrm{MAE}=n^{-1}\sum_i|y_i-\hat y_i|$ and $\mathrm{RMSE}=\sqrt{n^{-1}\sum_i(y_i-\hat y_i)^2}$ in grams, with $R^2=1-\sum_i(y_i-\hat y_i)^2/\sum_i(y_i-\bar y)^2$. MAE is central because errors of tens or hundreds of grams matter even when the target range makes $R^2$ look high. For a final recording estimate we average its five cycle predictions, then calculate error across recordings.
+
+### What each method does (from simple to complex)
+
+| Method | Core operation and reason for inclusion |
+| --- | --- |
+| OLS | $\hat y=\beta_0+x^T\beta$; minimizes squared residuals. A linear reference, sensitive to correlated predictors. |
+| Median regression | Minimizes $\sum_i|y_i-\hat y_i|$ (conditional median); checks robustness to large errors. |
+| Ridge | OLS plus $\lambda\|\beta\|_2^2$; shrinks unstable coefficients when current features correlate. |
+| Polynomial Ridge | Ridge on degree-two products $x_jx_k$; tests simple nonlinear interactions. |
+| PCA | Eigenvectors of the training covariance matrix maximize projected variance. Used to diagnose redundancy, not fitted on test rows. |
+| PLS | Constructs components with high covariance between currents and mass; supervised alternative to PCA. |
+| Linear SVR | Fits a linear function with $\epsilon$-insensitive loss and regularization; tests smooth mass interpolation. |
+| RBF SVR | SVR with $K(x,z)=e^{-\gamma\|x-z\|^2}$; models nonlinear similarity after training-only scaling. |
+| GPR | Gaussian-process prior $f\sim\mathcal{GP}(0,K)$; predicts a mean and conditional variance. |
+| Random Forest | Averages bootstrap-trained regression trees with random feature choices; reduces variance but does not extrapolate naturally. |
+| LightGBM | Adds small trees sequentially to reduce residual loss; train-only group CV selects tree settings. |
+| BART | $y=\sum_{m=1}^{50}T_m(x)+\epsilon$ with a posterior over trees and noise; intervals include new-observation noise. |
+| MLP | Two 512-unit hidden layers compose learned nonlinear transformations; trained on the same 36 features. |
+| LSTM | Recurrent gates update a hidden state from the ordered current signal; two 64-unit layers use 512 points spanning each 909-sample motion. |
+
+All feature scales and LSTM target normalization are fitted within each training split. LSTM uses 60 epochs and Apple MPS; BART uses two chains of 500 tuning and 500 posterior draws each. Models with fixed training settings were not retuned on outer test errors.
+
+### Redundancy in the 36 features
+
+After standardizing only the mixed-source training subset, the first four PCA components explain 95.3% of feature variance. Kaiser retains four components (eigenvalues above one); Broken Stick retains three (variance above a random-break baseline). The standardized design matrix has condition number about 1,581, indicating strong multicollinearity. PCA measures variance, not mass information: a train-only eight-component Ridge model scored 30.88 g versus 5.09 g for the full-feature RBF SVR in the known-mass mixed test. We therefore retain all 36 features for the main comparisons and use motor ablation as a predictive feature check.
+
+## Experiment 1: levels represented in training
+
+| Model | R1 D4 | R2 D8 | Mixed D4+D8 | R1→R2 | R2→R1 |
+| --- | --- | --- | --- | --- | --- |
+| OLS | 5.12 | 5.00 | 7.48 | 528.40 | 1886.51 |
+| Median | 5.38 | 4.48 | 6.91 | 194.83 | 465.63 |
+| Ridge | 5.77 | 5.71 | 7.90 | 381.70 | 1580.90 |
+| PolynomialRidge | 14.18 | 8.76 | 9.47 | 1005.43 | 2631.77 |
+| PLS | 8.72 | 16.27 | 13.29 | 94.52 | 469.81 |
+| LinearSVR | 5.68 | 4.88 | 6.61 | 506.68 | 1423.08 |
+| RBFSVR | 5.20 | 5.72 | 5.09 | 579.09 | 578.50 |
+| GPR | 9.64 | 13.65 | 6.10 | 579.94 | 578.50 |
+| RandomForest | 3.64 | 3.14 | 3.46 | 133.02 | 184.15 |
+| LightGBM | 3.14 | 0.05 | 4.28 | 297.67 | 219.01 |
+| BART | 84.52 | 80.31 | 76.90 | 286.01 | 217.94 |
+| MLP | 6.60 | 10.15 | 6.89 | 201.08 | 2668.56 |
+| LSTM | 33.27 | 20.03 | 32.85 | 1050.25 | 506.93 |
+
+Table 1. Cycle MAE in grams. The paper reports MLP MAE 13.37 g (R1), 2.60 g (R2), 5.37 g (mixed), and 80.54 g (R1→R2). Our segmentation, model selection, and libraries differ, so this is a methodological reproduction rather than a numerical duplicate. LightGBM reaches 4.28 g in the mixed test; Random Forest reaches 3.46 g. Every direct cross-robot transfer is much worse. The two units need calibration separately.
+
+## Experiment 2: nominal levels absent from training
+
+| Model | R1 | R2 | Mixed | Mass + series |
+| --- | --- | --- | --- | --- |
+| OLS | 17.56 | 16.92 | 12.68 | 16.44 |
+| Median | 13.01 | 9.77 | 12.07 | 14.68 |
+| Ridge | 17.71 | 12.16 | 12.78 | 14.84 |
+| PolynomialRidge | 34.77 | 30.02 | 19.58 | 22.65 |
+| PLS | 17.41 | 32.20 | 19.04 | 22.08 |
+| LinearSVR | 19.77 | 13.47 | 11.70 | 14.72 |
+| RBFSVR | 26.00 | 72.85 | 15.40 | 19.35 |
+| GPR | 75.33 | 179.54 | 54.62 | 69.32 |
+| RandomForest | 67.14 | 57.63 | 74.12 | 62.81 |
+| LightGBM | 112.13 | 131.74 | 90.30 | 117.42 |
+| BART | 138.88 | 117.46 | 84.75 | 106.40 |
+| MLP | 22.06 | 32.35 | 14.72 | 18.90 |
+| LSTM | 56.36 | 40.84 | 38.66 | 43.58 |
+
+Table 2. Mean cycle MAE in grams over four equal-sized mass folds. The last column also excludes one measurement series. A separately optimized GPR scores 11.69 g in the mixed test. The fixed-kernel GPR above is a distinct training setting. The best continuous estimates are optimized GPR and Linear SVR at about 11.7 g. Random Forest rises from 3.46 g on known masses to 74.12 g on unseen masses; LightGBM reaches 90.30 g. Tree leaf predictions are limited to learned target regions, making range-edge extrapolation difficult.
+
+For mixed-source unseen masses, Random Forest interpolation and extrapolation MAE are 63.9 and 145.6 g. The corresponding Linear SVR errors are 10.4 and 20.6 g. Edge errors should be checked separately from interpolation.
+
+## Information in individual motors
+
+Each of the six features from one motor is fitted alone and compared with all 36, using the same splits and training-only tuning. Two model types help distinguish a property of the signal from a property of one algorithm.
+
+| Model | Motor set | Known mixed | Unseen mixed |
+| --- | --- | --- | --- |
+| RandomForest | A1 | 210.58 | 406.71 |
+| RandomForest | A2 | 26.17 | 104.21 |
+| RandomForest | A3 | 3.86 | 120.66 |
+| RandomForest | A4 | 113.38 | 313.82 |
+| RandomForest | A5 | 3.10 | 85.50 |
+| RandomForest | A6 | 160.97 | 354.22 |
+| RandomForest | All six | 3.46 | 74.12 |
+| LinearSVR | A1 | 426.81 | 468.00 |
+| LinearSVR | A2 | 15.77 | 17.59 |
+| LinearSVR | A3 | 22.25 | 25.35 |
+| LinearSVR | A4 | 274.21 | 297.53 |
+| LinearSVR | A5 | 34.56 | 33.98 |
+| LinearSVR | A6 | 388.04 | 470.39 |
+| LinearSVR | All six | 6.61 | 11.70 |
+
+Table 3. Cycle MAE in grams. For known masses, A3 and A5 alone are close to all six with Random Forest (Holm-adjusted paired p = 0.531 and 0.968 on 32 recording estimates). On unseen masses, all six beat every single motor for both Random Forest and Linear SVR. A2 is the strongest single motor for Linear SVR, but all six still improve it. This is a predictive ablation, not a causal attribution of torque.
+
+## Uncertainty and statistical comparison
+
+Cycle errors within a recording are correlated. The mixed test has 160 cycles but only 32 independent recordings (16 per robot). We align predictions by recording ID and compare the errors after averaging five cycle estimates. A robot-stratified cluster bootstrap resamples entire recordings: Random Forest recording MAE is 2.98 g, 95% interval [1.17, 5.75] g. A Friedman rank test across 13 models gives $p=5.25e-31$. Pairwise Wilcoxon signed-rank tests use the same 32 recording errors; Holm adjustment controls the family of 78 comparisons. Random Forest versus RBF SVR gives adjusted $p=1.000$, so this pair is not separated by this sample. These calculations are about recordings on these two robots; they cannot measure variation across a wider robot population.
+
+BART 95% posterior predictive intervals cover 91.9% of known-mass mixed test cycles, with mean width 357.7 g. They include observation noise rather than only uncertainty in latent mean. Optimized GPR mixed known-mass interval coverage is 87.5%; neither interval family should be assumed calibrated in other conditions.
+
+## Conclusions and limits
+
+1. With both robot units and mass levels represented in training, the best cycle MAE is 3.46 g (Random Forest); averaging five cycles gives 2.98 g recording MAE.
+2. For unseen masses, optimized GPR and Linear SVR reach about 11.7 g mixed-source MAE. Extrapolation beyond the training range is harder.
+3. Direct transfer between physical robots fails at useful precision; collect calibration recordings from each unit.
+4. A3 and A5 contain strong known-mass information, but all six motors improve generalization to unseen levels.
+5. Only two robot units, one motion trajectory, and 16 nominal levels were observed. Other robots, trajectories, and payload geometries require separate validation.
+
+## Reproduce
+
+Open `IDA_Final_Project.ipynb` beside `KUKA_payload_dataset.zip` and `features_verified.csv`. The notebook includes extraction, splits, model definitions, statistical checks, and plotting code. It uses Python 3.12 with NumPy, pandas, SciPy, scikit-learn, matplotlib, LightGBM, PyMC, pymc-bart, and PyTorch. The original measurements are in the archive; `features_verified.csv` is the consolidated 640-cycle analysis table. The report and presentation contain the measured results from the full runs.
+
+**Sources:** Bátrla et al. (2026), *Sensorless Payload Estimation in an Industrial Robot Using Internal Motor-Current Signals*, Sensors 26(15), 4867; original data: Zenodo record 21456277.
