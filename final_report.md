@@ -18,6 +18,23 @@ Known-mass tests hold out D4 for R1, D8 for R2, both for the mixed test, or all 
 
 We report $\mathrm{MAE}=n^{-1}\sum_i|y_i-\hat y_i|$ and $\mathrm{RMSE}=\sqrt{n^{-1}\sum_i(y_i-\hat y_i)^2}$ in grams, with $R^2=1-\sum_i(y_i-\hat y_i)^2/\sum_i(y_i-\bar y)^2$. MAE is central because errors of tens or hundreds of grams matter even when the target range makes $R^2$ look high. For a final recording estimate we average its five cycle predictions, then calculate error across recordings.
 
+## Original article: experiment and findings
+
+[Bátrla et al. (2026)](https://www.mdpi.com/1424-8220/26/15/4867) recorded currents from the same two KUKA KR3 R540 units during five repeated A2 movements. They extracted six statistics per motor (mean, min, max, median, standard deviation, energy), standardized using training data, and used a 512–512 MLP trained for 150 epochs as the main regressor. Their preliminary benchmark also compared SVM, Random Forest, and LSTM, and they selected the 512–512 architecture from 64 candidates; the paper then reported the following main MLP test scenarios. It additionally used feature permutation to interpret the fitted model.
+
+| Paper training → test | Published MLP test MAE (g) | What it tests |
+|---|---:|---|
+| D1–D3 → D4 | 13.37 | Later series, same R1 unit |
+| D5–D7 → D8 | 2.60 | Later series, same R2 unit |
+| D1–D3 + D5–D7 → D4 + D8 | 5.37 | Training on both units |
+| D1–D4 → D5–D8 | 80.54 | Direct transfer to a second unit |
+
+**Paper finding.** Current statistics can predict a represented payload on the tested unit, but direct transfer between nominally identical units worsens substantially. Exposure to both units in training reduces this gap. The paper did **not** hold out whole nominal mass levels to test arbitrary unseen masses.
+
+**What we repeat.** We use the original raw recordings, the same six feature definitions, a 512–512 MLP for 150 epochs, and those four dataset combinations. We also evaluate SVM/SVR, Random Forest, and LSTM. We reuse the selected 512–512 architecture instead of repeating the 64-candidate search on the reported test series. **What differs:** our cycle boundaries select complete movements, model libraries and some tuning choices differ, and we keep all selection inside training data. Therefore the following results reproduce the *questions and protocol*, not the paper's exact numeric pipeline. The article's preliminary four-model benchmark is a separate comparison and must not be conflated with its four-scenario MLP table.
+
+## Our benchmark and extensions
+
 ### Models: what they calculate and why they are here
 
 **Linear reference.** OLS estimates $\hat y=\beta_0+x^T\beta$ by minimizing squared residuals. It answers whether a straight-line relation is already enough, but correlated current features can make its coefficients unstable. Median regression minimizes absolute residuals, so a few large errors have less influence. Ridge adds $\lambda\|\beta\|_2^2$ to the OLS objective to shrink unstable coefficients; polynomial Ridge first adds degree-two interactions $x_jx_k$ and then regularizes them. These are progressively more flexible versions of a transparent baseline.
@@ -34,7 +51,7 @@ All feature scales and LSTM target normalization are fitted within each training
 
 After standardizing only the mixed-source training subset, the first four PCA components explain 95.3% of feature variance. Kaiser retains four components (eigenvalues above one); Broken Stick retains three (variance above a random-break baseline). The standardized design matrix has condition number about 1,581, indicating strong multicollinearity. PCA measures variance, not mass information: a train-only eight-component Ridge model scored 30.88 g versus 5.09 g for the full-feature RBF SVR in the known-mass mixed test. We therefore retain all 36 features for the main comparisons and use motor ablation as a predictive feature check.
 
-## Experiment 1: levels represented in training
+### Experiment 1: levels represented in training
 
 | Model | R1 D4 | R2 D8 | Mixed D4+D8 | R1→R2 | R2→R1 |
 | --- | --- | --- | --- | --- | --- |
@@ -52,9 +69,9 @@ After standardizing only the mixed-source training subset, the first four PCA co
 | MLP | 6.60 | 10.15 | 6.89 | 201.08 | 2668.56 |
 | LSTM | 33.27 | 20.03 | 32.85 | 1050.25 | 506.93 |
 
-Table 1. Cycle MAE in grams. The paper reports MLP MAE 13.37 g (R1), 2.60 g (R2), 5.37 g (mixed), and 80.54 g (R1→R2). Our segmentation, model selection, and libraries differ, so this is a methodological reproduction rather than a numerical duplicate. LightGBM reaches 4.28 g in the mixed test; Random Forest reaches 3.46 g. Every direct cross-robot transfer is much worse. The two units need calibration separately.
+Table 1. Our cycle MAE in grams on article-style dataset splits and the reverse transfer. LightGBM reaches 4.28 g in the mixed test; Random Forest reaches 3.46 g. Every direct cross-robot transfer is much worse. The two units need calibration separately.
 
-## Experiment 2: nominal levels absent from training
+### Experiment 2: nominal levels absent from training
 
 | Model | R1 | R2 | Mixed | Mass + series |
 | --- | --- | --- | --- | --- |
@@ -76,7 +93,7 @@ Table 2. Mean cycle MAE in grams over four equal-sized mass folds. The last colu
 
 For mixed-source unseen masses, Random Forest interpolation and extrapolation MAE are 63.9 and 145.6 g. The corresponding Linear SVR errors are 10.4 and 20.6 g. Edge errors should be checked separately from interpolation.
 
-## Information in individual motors
+### Information in individual motors
 
 Each of the six features from one motor is fitted alone and compared with all 36, using the same splits and training-only tuning. Two model types help distinguish a property of the signal from a property of one algorithm.
 
@@ -97,13 +114,30 @@ Each of the six features from one motor is fitted alone and compared with all 36
 | LinearSVR | A6 | 388.04 | 470.39 |
 | LinearSVR | All six | 6.61 | 11.70 |
 
-Table 3. Cycle MAE in grams. For known masses, A3 and A5 alone are close to all six with Random Forest (Holm-adjusted paired p = 0.531 and 0.968 on 32 recording estimates). On unseen masses, all six beat every single motor for both Random Forest and Linear SVR. A2 is the strongest single motor for Linear SVR, but all six still improve it. This is a predictive ablation, not a causal attribution of torque.
+Table 3. Cycle MAE in grams. For known masses, A3 and A5 alone are close to all six with Random Forest (Holm-adjusted paired p = 0.531 and 0.968 on 32 recording estimates). On unseen masses, all six beat every single motor for both Random Forest and Linear SVR. A2 is the strongest single motor for Linear SVR, but all six still improve it. This motor-level ablation is distinct from the paper’s feature-wise permutation importance. It is predictive, not a causal attribution of torque.
 
 ## Uncertainty and statistical comparison
 
 Cycle errors within a recording are correlated. The mixed test has 160 cycles but only 32 independent recordings (16 per robot). We align predictions by recording ID and compare the errors after averaging five cycle estimates. A robot-stratified cluster bootstrap resamples entire recordings: Random Forest recording MAE is 2.98 g, 95% interval [1.17, 5.75] g. A Friedman rank test across 13 models gives $p=5.25e-31$. Pairwise Wilcoxon signed-rank tests use the same 32 recording errors; Holm adjustment controls the family of 78 comparisons. Random Forest versus RBF SVR gives adjusted $p=1.000$, so this pair is not separated by this sample. These calculations are about recordings on these two robots; they cannot measure variation across a wider robot population.
 
 BART 95% posterior predictive intervals cover 91.9% of known-mass mixed test cycles, with mean width 357.7 g. They include observation noise rather than only uncertainty in latent mean. Optimized GPR mixed known-mass interval coverage is 87.5%; neither interval family should be assumed calibrated in other conditions.
+
+## Final comparison: article and our study
+
+The paper value below is a published reference, while all “Our” rows are measured with our corrected cycle segmentation and common outer splits. “Unseen mixed” removes nominal mass levels from both units; the article did not report this experiment. MAE values are in grams.
+
+| Model | Known mixed D4+D8 | Unseen mixed masses | R1 → R2 |
+|---|---:|---:|---:|
+| **Paper MLP** | **5.37** | — | **80.54** |
+| Our MLP | 6.89 | 14.72 | 201.08 |
+| Our Random Forest | **3.46** | 74.12 | 133.02 |
+| Our LightGBM | 4.28 | 90.30 | 297.67 |
+| Our Linear SVR | 6.61 | **11.70** | 506.68 |
+| Our optimized GPR | 5.99 | **11.69** | — |
+| Our BART | 76.90 | 84.75 | 286.01 |
+| Our LSTM | 32.85 | 38.66 | 1050.25 |
+
+Within our pipeline, Random Forest and LightGBM improve known-mass MAE over our MLP, but both are much worse on unseen levels. Linear SVR and optimized GPR lead on unseen masses. BART and LSTM are worse than the simpler leaders with the tested settings. Our MLP is numerically worse than the paper's mixed-source MLP (6.89 versus 5.37 g); because segmentation and implementation differ, the table does not establish that any of our models outperform the published method. The held-out-mass question is our main new contribution.
 
 ## Conclusions and limits
 
