@@ -33,6 +33,8 @@ We report $\mathrm{MAE}=n^{-1}\sum_i|y_i-\hat y_i|$ and $\mathrm{RMSE}=\sqrt{n^{
 
 **What we repeat.** We use the original raw recordings, the same six feature definitions, a 512–512 MLP for 150 epochs, and those four dataset combinations. We also evaluate SVM/SVR, Random Forest, and LSTM. We reuse the selected 512–512 architecture instead of repeating the 64-candidate search on the reported test series. **What differs:** the paper computes one feature vector per complete recording, while we compute five, one for each selected movement. Model libraries and some tuning choices also differ, and we keep all selection inside training data. Therefore our results address the *same experimental questions* but are not an exact numerical replication. The article's preliminary four-model benchmark is a separate comparison and must not be conflated with its four-scenario MLP table.
 
+A separate check with our MLP on 128 full-record feature rows gives MAE 14.54 g (R1), 13.61 g (R2), 7.54 g (mixed), and 290.71 g (R1→R2). This uses the article's observation unit but still differs in implementation and preprocessing; it does not reproduce the published errors exactly. Scikit-learn also reports that its optimizer has not converged after the fixed 150 iterations.
+
 ## Our benchmark and extensions
 
 ### Models: what they calculate and why they are here
@@ -116,6 +118,8 @@ Cycle errors within a recording are correlated. The mixed test has 160 cycles bu
 
 BART 95% posterior predictive intervals cover 91.9% of known-mass mixed test cycles, with mean width 357.7 g. They include observation noise rather than only uncertainty in latent mean. Optimized GPR mixed known-mass interval coverage is 87.5%; neither interval family should be assumed calibrated in other conditions.
 
+The two-chain BART run reported convergence warnings (some $\hat R>1.01$ and low effective sample size). Its interval coverage is exploratory until longer runs with convergence diagnostics confirm it.
+
 ## Final comparison: article and our study
 
 The paper value below is a published reference based on one feature vector and one prediction per complete recording. All “Our” rows use five cycle vectors per recording and common outer splits. “Unseen mixed” removes nominal mass levels from both units; the article did not report this experiment. MAE values are in grams, but the paper's recording-level error and our cycle-level errors are not directly comparable.
@@ -143,6 +147,6 @@ Within our pipeline, Random Forest and LightGBM improve known-mass MAE over our 
 
 ## Reproduce
 
-Open `IDA_Final_Project.ipynb` beside `KUKA_payload_dataset.zip` and `features_verified.csv`. The notebook includes extraction, splits, model definitions, statistical checks, and plotting code. It uses Python 3.12 with NumPy, pandas, SciPy, scikit-learn, matplotlib, LightGBM, PyMC, pymc-bart, and PyTorch. The original measurements are in the archive; `features_verified.csv` is the consolidated 640-cycle analysis table. The report and presentation contain the measured results from the full runs.
+Run `scripts/run_final_study.py` with `PYTHONPATH=src` for the corrected study. Its `paper` mode builds 128 full-record feature rows and checks the article's four MLP questions; `study` runs the ten-model cycle comparison, `ablation` tests each motor, and `optimized-gpr` checks the separate GPR setting. Add `--output-dir` to save generated tables outside the submitted files. The original Anya scripts remain available in `scripts/` and `src/`. Open `IDA_Final_Project.ipynb` beside `KUKA_payload_dataset.zip` and `features_verified.csv` for the guided plots and explanations. The code uses Python 3.12 with NumPy, pandas, SciPy, scikit-learn, matplotlib, LightGBM, PyMC, pymc-bart, and PyTorch. The original measurements are in the archive; `features_verified.csv` is the consolidated 640-cycle analysis table. The report and presentation contain the measured results from the full runs.
 
 **Sources:** Bátrla et al. (2026), *Sensorless Payload Estimation in an Industrial Robot Using Internal Motor-Current Signals*, Sensors 26(15), 4867; original data: Zenodo record 21456277.
